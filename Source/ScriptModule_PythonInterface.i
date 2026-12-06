@@ -182,6 +182,36 @@ namespace
       }
       throw py::key_error(module.Path() + " has no grid '" + name + "' (grids: " + known + ")");
    }
+
+   py::dict PluginDescriptionDict(const juce::PluginDescription& desc)
+   {
+      return py::dict("name"_a = desc.name.toStdString(),
+                      "format"_a = desc.pluginFormatName.toStdString(),
+                      "manufacturer"_a = desc.manufacturerName.toStdString(),
+                      "category"_a = desc.category.toStdString(),
+                      "version"_a = desc.version.toStdString(),
+                      "instrument"_a = desc.isInstrument,
+                      "id"_a = desc.createIdentifierString().toStdString());
+   }
+
+   VSTPlugin* GetPlugin(IDrawableModule& module)
+   {
+      auto* plugin = dynamic_cast<VSTPlugin*>(&module);
+      if (plugin == nullptr)
+         throw py::type_error(module.Path() + " is not a plugin module");
+      return plugin;
+   }
+
+   juce::AudioProcessorParameter* GetPluginParameter(IDrawableModule& module, int index)
+   {
+      auto* processor = GetPlugin(module)->GetAudioProcessor();
+      if (processor == nullptr)
+         throw py::value_error(module.Path() + " has no plugin loaded yet");
+      const auto& parameters = processor->getParameters();
+      if (index < 0 || index >= parameters.size())
+         throw py::index_error(module.Path() + " has no parameter " + std::to_string(index) + " (it has " + std::to_string(parameters.size()) + ")");
+      return parameters[index];
+   }
 }
 
 PYBIND11_EMBEDDED_MODULE(bespoke, m) {
@@ -306,6 +336,17 @@ PYBIND11_EMBEDDED_MODULE(bespoke, m) {
       return paths;
    }, "path"_a, "include_hidden"_a = false);
    ///example: bespoke.get_controls("oscillator", include_hidden=True)
+   m.def("get_plugins", []()
+   {
+      std::vector<juce::PluginDescription> plugins;
+      VSTLookup::GetAvailableVSTs(plugins);
+      py::list result;
+      for (const auto& desc : plugins)
+         result.append(PluginDescriptionDict(desc));
+      return result;
+   });
+   ///the plugins Bespoke has scanned, as module.spawn() accepts them: [{name, format, manufacturer, category, version, instrument, id}]
+   ///example: [p["name"] for p in bespoke.get_plugins() if not p["instrument"]]
    m.def("get_module_types", []()
    {
       std::vector<py::dict> types;
@@ -1207,8 +1248,25 @@ PYBIND11_EMBEDDED_MODULE(module, m)
             }
          }
       }
-      throw py::value_error("unknown module type '" + moduleType + "' (see bespoke.get_module_types())");
+      std::vector<juce::PluginDescription> plugins;
+      VSTLookup::GetAvailableVSTs(plugins);
+      for (const auto& desc : plugins)
+      {
+         if (desc.name.toStdString() == moduleType || desc.createIdentifierString().toStdString() == moduleType)
+         {
+            ModuleFactory::Spawnable spawnable;
+            spawnable.mLabel = desc.name.toStdString();
+            spawnable.mSpawnMethod = ModuleFactory::SpawnMethod::Plugin;
+            spawnable.mPluginDesc = desc;
+            IDrawableModule* module = TheSynth->SpawnModuleOnTheFly(spawnable, x, y, true, name);
+            if (module == nullptr)
+               throw py::value_error("could not spawn plugin '" + moduleType + "'");
+            return module;
+         }
+      }
+      throw py::value_error("unknown module type '" + moduleType + "' (see bespoke.get_module_types() and bespoke.get_plugins())");
    }, "type"_a, "x"_a, "y"_a, "name"_a = "", py::return_value_policy::reference);
+   ///also spawns plugins, by name or id from bespoke.get_plugins(). a plugin loads asynchronously: check get_plugin_info()["state"]
    ///example: lowpass = module.spawn("biquad", 100, 300, name="lowpass")
    py::class_<IDrawableModule>(m, "module")
       .def("set_position", [](IDrawableModule& module, float x, float y)
@@ -1378,6 +1436,67 @@ PYBIND11_EMBEDDED_MODULE(module, m)
          grid->SetVal(col, row, value);
       }, "name"_a, "col"_a, "row"_a, "value"_a)
       ///example: module.get("notesequencer").set_grid_cell("notegrid", 0, 12, 1)
+      .def("get_plugin_info", [](IDrawableModule& module)
+      {
+         VSTPlugin* plugin = GetPlugin(module);
+         auto* instance = dynamic_cast<juce::AudioPluginInstance*>(plugin->GetAudioProcessor());
+         py::dict info;
+         if (instance != nullptr)
+         {
+            info = PluginDescriptionDict(instance->getPluginDescription());
+            info["state"] = "loaded";
+            info["parameter_count"] = instance->getParameters().size();
+         }
+         else
+         {
+            info["state"] = plugin->IsPluginLoading() ? "loading" : "not loaded";
+         }
+         info["title"] = plugin->GetTitleLabel();
+         return info;
+      })
+      ///for a plugin module: state ("loading", "loaded" or "not loaded"), title, and once loaded the plugin's name, format, id and parameter_count
+      .def("get_plugin_parameters", [](IDrawableModule& module)
+      {
+         VSTPlugin* plugin = GetPlugin(module);
+         py::list result;
+         auto* processor = plugin->GetAudioProcessor();
+         if (processor == nullptr)
+            return result;
+         const auto& parameters = processor->getParameters();
+         for (int i = 0; i < parameters.size(); ++i)
+         {
+            juce::AudioProcessorParameter* parameter = parameters[i];
+            py::dict entry("index"_a = i,
+                           "control"_a = plugin->GetParameterControlName(i),
+                           "name"_a = parameter->getName(64).toStdString(),
+                           "value"_a = parameter->getValue(),
+                           "text"_a = parameter->getCurrentValueAsText().toStdString(),
+                           "label"_a = parameter->getLabel().toStdString(),
+                           "default"_a = parameter->getDefaultValue(),
+                           "discrete"_a = parameter->isDiscrete(),
+                           "steps"_a = parameter->getNumSteps(),
+                           "automatable"_a = parameter->isAutomatable());
+            if (parameter->isDiscrete())
+            {
+               py::list values;
+               for (const auto& valueString : parameter->getAllValueStrings())
+                  values.append(valueString.toStdString());
+               if (!values.empty())
+                  entry["values"] = values;
+            }
+            result.append(entry);
+         }
+         return result;
+      })
+      ///for a plugin module: every parameter, with its value (0-1), the plugin's display text and units, default, and "control": the
+      ///name of the parameter's slider. set it like any control, e.g. bespoke.set_control(path + "~" + control, 0.5)
+      .def("plugin_text_for_value", [](IDrawableModule& module, int index, float value)
+      {
+         return GetPluginParameter(module, index)->getText(std::clamp(value, 0.0f, 1.0f), 64).toStdString();
+      })
+      ///the text the plugin would display for a 0-1 value, without changing the parameter. searching it finds the value for a
+      ///display text such as "250 ms" or an option label; plugins' own text parsing is unreliable
+      ///example: [vst.plugin_text_for_value(3, v / 10) for v in range(11)]
       .def("get_settings", [](IDrawableModule& module)
       {
          py::dict settings;

@@ -92,6 +92,8 @@ public:
    void Exit() override;
 
    juce::AudioProcessor* GetAudioProcessor() { return mPlugin.get(); }
+   bool IsPluginLoading() const { return mPluginLoading; }
+   std::string GetParameterControlName(int parameterIndex) const; //name of the parameter's slider: FindUIControl() with it creates the slider if needed
 
    void SetVST(juce::PluginDescription pluginDesc);
    void OnVSTWindowClosed();

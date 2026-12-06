@@ -482,6 +482,15 @@ std::string VSTPlugin::GetPluginId() const
    return "no plugin loaded";
 }
 
+std::string VSTPlugin::GetParameterControlName(int parameterIndex) const
+{
+   if (parameterIndex < 0 || parameterIndex >= (int)mParameterSliders.size())
+      return "";
+   if (mParameterVersion == 0)
+      return mParameterSliders[parameterIndex].mDisplayName; //old save files named sliders by parameter name
+   return mParameterSliders[parameterIndex].mID;
+}
+
 void VSTPlugin::GetVSTFileDesc(std::string vstName, juce::PluginDescription& desc)
 {
    std::string path = VSTLookup::GetVSTPath(vstName);
