@@ -58,6 +58,7 @@
 #include "RadioButton.h"
 #include "TextEntry.h"
 #include "ClickButton.h"
+#include "UIGrid.h"
 
 #include "leathers/push"
 #include "leathers/unused-value"
@@ -167,6 +168,19 @@ namespace
             options.emplace_back(radio->GetElement(i).mLabel, radio->GetElement(i).mValue);
       }
       return options;
+   }
+
+   UIGrid* GetGrid(IDrawableModule& module, const std::string& name)
+   {
+      std::string known;
+      for (auto* grid : module.GetUIGrids())
+      {
+         if (grid != nullptr && grid->Name() == name)
+            return grid;
+         if (grid != nullptr)
+            known += (known.empty() ? "" : ", ") + std::string(grid->Name());
+      }
+      throw py::key_error(module.Path() + " has no grid '" + name + "' (grids: " + known + ")");
    }
 }
 
@@ -333,9 +347,11 @@ PYBIND11_EMBEDDED_MODULE(bespoke, m) {
       }
       if (auto* textEntry = dynamic_cast<TextEntry*>(control))
          info["text"] = std::string(textEntry->GetText());
+      if (dynamic_cast<FloatSlider*>(control) != nullptr || dynamic_cast<IntSlider*>(control) != nullptr)
+         info["default"] = control->GetDefaultValue();
       return info;
    });
-   ///example: info = bespoke.get_control_info("oscillator~osc")  # type, value, min, max, display, options
+   ///example: info = bespoke.get_control_info("oscillator~osc")  # type, value, min, max, display, options; default for sliders
    m.def("set_control", [](std::string path, float value)
    {
       IUIControl* control = FindControlFromScript(path);
@@ -363,6 +379,26 @@ PYBIND11_EMBEDDED_MODULE(bespoke, m) {
    });
    ///selects a dropdown or radio button entry by its label
    ///example: bespoke.set_control_label("oscillator~osc", "saw")
+   m.def("save_patch", [](std::string path)
+   {
+      if (path.empty())
+      {
+         path = TheSynth->GetLastSavePath();
+         if (path.empty() || TheSynth->IsCurrentSaveStateATemplate())
+            throw py::value_error("this patch has not been saved yet; give a file name");
+      }
+      else
+      {
+         if (!juce::File::isAbsolutePath(path))
+            path = ofToDataPath("savestate/" + path);
+         if (!juce::String(path).endsWithIgnoreCase(".bsk"))
+            path += ".bsk";
+      }
+      TheSynth->SaveState(path, false);
+      return path;
+   }, "path"_a = "");
+   ///saves the patch on the next update and returns the file path. with no path, saves over the current file; a bare name goes in the savestate folder
+   ///example: bespoke.save_patch("my patch")
    m.def("location_recall", [](char location)
    {
       TheSynth->GetLocationZoomer()->MoveToLocation(location);
@@ -1313,6 +1349,35 @@ PYBIND11_EMBEDDED_MODULE(module, m)
       {
          GetCableSource(module, cableSourceIndex)->ClearPatchCables();
       })
+      .def("get_grids", [](IDrawableModule& module)
+      {
+         py::list grids;
+         for (auto* grid : module.GetUIGrids())
+         {
+            if (grid == nullptr)
+               continue;
+            py::list values;
+            for (int row = 0; row < grid->GetRows(); ++row)
+            {
+               py::list rowValues;
+               for (int col = 0; col < grid->GetCols(); ++col)
+                  rowValues.append(grid->GetVal(col, row));
+               values.append(rowValues);
+            }
+            grids.append(py::dict("name"_a = std::string(grid->Name()), "cols"_a = grid->GetCols(), "rows"_a = grid->GetRows(), "values"_a = values));
+         }
+         return grids;
+      })
+      ///the module's grids (step sequencer patterns and the like): [{name, cols, rows, values}], values indexed [row][col]
+      ///example: steps = module.get("notesequencer").get_grids()[0]["values"]
+      .def("set_grid_cell", [](IDrawableModule& module, std::string name, int col, int row, float value)
+      {
+         UIGrid* grid = GetGrid(module, name);
+         if (col < 0 || col >= grid->GetCols() || row < 0 || row >= grid->GetRows())
+            throw py::index_error(module.Path() + " grid '" + name + "' is " + std::to_string(grid->GetCols()) + " cols x " + std::to_string(grid->GetRows()) + " rows");
+         grid->SetVal(col, row, value);
+      }, "name"_a, "col"_a, "row"_a, "value"_a)
+      ///example: module.get("notesequencer").set_grid_cell("notegrid", 0, 12, 1)
       .def("get_settings", [](IDrawableModule& module)
       {
          py::dict settings;

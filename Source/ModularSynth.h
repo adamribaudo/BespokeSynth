@@ -327,6 +327,8 @@ public:
    void SetStartupSaveStateFile(std::string bskPath);
    void OpenSaveStateFile(std::string bskPath); //loads now if we're running, or at startup if we're not yet
    void SaveCurrentState();
+   void SaveState(std::string file, bool autosave); //queued: writes the file on the next update
+   bool IsCurrentSaveStateATemplate() const;
    void SaveStatePopup();
    void LoadStatePopup();
    void ToggleQuickSpawn();
@@ -358,7 +360,6 @@ public:
    static constexpr int kSaveStateRev = 427;
 
 private:
-   void SaveState(std::string file, bool autosave);
    void SaveState(const SaveTarget& target, bool autosave);
    void CompleteQueuedSaveState();
    void ReconnectMidiDevices();
@@ -375,7 +376,6 @@ private:
    void FindCircularDependencies();
    bool FindCircularDependencySearch(std::list<IAudioSource*> chain, IAudioSource* searchFrom);
    void ClearCircularDependencyMarkers();
-   bool IsCurrentSaveStateATemplate() const;
    void AddRecentFile(const SaveTarget& target, bool saved);
 
    void ReadClipboardTextFromSystem();
