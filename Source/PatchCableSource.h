@@ -117,6 +117,7 @@ public:
    IClickable* GetTarget() const;
    void SetTarget(IClickable* target);
    void SetAllowMultipleTargets(bool allow) { mAllowMultipleTargets = allow; }
+   bool GetAllowMultipleTargets() const { return mAllowMultipleTargets; }
    void SetDefaultPatchBehavior(DefaultPatchBehavior beh) { mDefaultPatchBehavior = beh; }
    void SetPatchCableDrawMode(PatchCableDrawMode mode) { mPatchCableDrawMode = mode; }
    void SetColor(ofColor color) { mColor = color; }

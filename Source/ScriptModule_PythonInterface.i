@@ -48,6 +48,16 @@
 #include "Amplifier.h"
 #include "SessionOrganizer.h"
 #include "TrackOrganizer.h"
+#include "EffectChain.h"
+#include "ModuleFactory.h"
+#include "PatchCable.h"
+#include "PatchCableSource.h"
+#include "Slider.h"
+#include "Checkbox.h"
+#include "DropdownList.h"
+#include "RadioButton.h"
+#include "TextEntry.h"
+#include "ClickButton.h"
 
 #include "leathers/push"
 #include "leathers/unused-value"
@@ -58,6 +68,107 @@
 
 namespace py = pybind11;
 using namespace pybind11::literals;
+
+namespace
+{
+   const char* ModuleCategoryName(ModuleCategory category)
+   {
+      switch (category)
+      {
+         case kModuleCategory_Note: return "note";
+         case kModuleCategory_Synth: return "synth";
+         case kModuleCategory_Audio: return "audio";
+         case kModuleCategory_Instrument: return "instrument";
+         case kModuleCategory_Processor: return "processor";
+         case kModuleCategory_Modulator: return "modulator";
+         case kModuleCategory_Pulse: return "pulse";
+         case kModuleCategory_Other: return "other";
+         case kModuleCategory_Unknown: break;
+      }
+      return "unknown";
+   }
+
+   const char* ConnectionTypeName(ConnectionType type)
+   {
+      switch (type)
+      {
+         case kConnectionType_Note: return "note";
+         case kConnectionType_Audio: return "audio";
+         case kConnectionType_UIControl: return "uicontrol";
+         case kConnectionType_Grid: return "grid";
+         case kConnectionType_Special: return "special";
+         case kConnectionType_Pulse: return "pulse";
+         case kConnectionType_Modulator: return "modulator";
+         case kConnectionType_ValueSetter: return "valuesetter";
+      }
+      return "unknown";
+   }
+
+   const char* ControlTypeName(IUIControl* control)
+   {
+      if (dynamic_cast<FloatSlider*>(control) != nullptr)
+         return "float";
+      if (dynamic_cast<IntSlider*>(control) != nullptr)
+         return "int";
+      if (dynamic_cast<Checkbox*>(control) != nullptr)
+         return "checkbox";
+      if (dynamic_cast<DropdownList*>(control) != nullptr)
+         return "dropdown";
+      if (dynamic_cast<RadioButton*>(control) != nullptr)
+         return "radio";
+      if (dynamic_cast<TextEntry*>(control) != nullptr)
+         return "text";
+      if (dynamic_cast<ClickButton*>(control) != nullptr)
+         return "button";
+      return "other";
+   }
+
+   //resolves a path the same way other script calls do: relative to the calling script's container
+   IUIControl* FindControlFromScript(const std::string& path)
+   {
+      ScriptModule::sMostRecentLineExecutedModule->SetContext();
+      IUIControl* control = TheSynth->FindUIControl(path);
+      ScriptModule::sMostRecentLineExecutedModule->ClearContext();
+      if (control == nullptr)
+         throw py::key_error("no control at path '" + path + "'");
+      return control;
+   }
+
+   IClickable* FindCableTarget(const std::string& path)
+   {
+      IClickable* target = TheSynth->FindModule(path);
+      if (target == nullptr)
+         target = TheSynth->FindUIControl(path);
+      if (target == nullptr)
+         throw py::key_error("no module or control at path '" + path + "'");
+      return target;
+   }
+
+   PatchCableSource* GetCableSource(IDrawableModule& module, int index)
+   {
+      auto sources = module.GetPatchCableSources();
+      if (index < 0 || index >= (int)sources.size() || sources[index] == nullptr)
+         throw py::index_error(module.Path() + " has no cable source " + std::to_string(index));
+      return sources[index];
+   }
+
+   //label/value pairs for dropdowns and radio buttons; empty for other controls
+   std::vector<std::pair<std::string, int>> GetControlOptions(IUIControl* control)
+   {
+      std::vector<std::pair<std::string, int>> options;
+      if (auto* dropdown = dynamic_cast<DropdownList*>(control))
+      {
+         for (int i = 0; i < dropdown->GetNumValues(); ++i)
+            options.emplace_back(dropdown->GetElement(i).mLabel, dropdown->GetElement(i).mValue);
+      }
+      else if (auto* radio = dynamic_cast<RadioButton*>(control))
+      {
+         for (int i = 0; i < radio->GetNumValues(); ++i)
+            options.emplace_back(radio->GetElement(i).mLabel, radio->GetElement(i).mValue);
+      }
+      return options;
+   }
+}
 
 PYBIND11_EMBEDDED_MODULE(bespoke, m) {
    // `m` is a `py::module` which is used to bind functions and classes
@@ -167,7 +278,7 @@ PYBIND11_EMBEDDED_MODULE(bespoke, m) {
       }
       return paths;
    });
-   m.def("get_controls", [](std::string path)
+   m.def("get_controls", [](std::string path, bool include_hidden)
    {
       const auto module = TheSynth->FindModule(std::move(path));
       std::vector<std::string> paths;
@@ -175,11 +286,83 @@ PYBIND11_EMBEDDED_MODULE(bespoke, m) {
          return paths;
       for (auto* control : module->GetUIControls())
       {
-         if (control && control->IsShowing())
+         if (control && (include_hidden || control->IsShowing()))
             paths.push_back(control->Path());
       }
       return paths;
+   }, "path"_a, "include_hidden"_a = false);
+   ///example: bespoke.get_controls("oscillator", include_hidden=True)
+   m.def("get_module_types", []()
+   {
+      std::vector<py::dict> types;
+      ModuleFactory* factory = TheSynth->GetModuleFactory();
+      for (int category = kModuleCategory_Note; category < kModuleCategory_Unknown; ++category)
+      {
+         for (const auto& spawnable : factory->GetSpawnableModules((ModuleCategory)category))
+         {
+            bool isEffect = spawnable.mSpawnMethod == ModuleFactory::SpawnMethod::EffectChain;
+            types.push_back(py::dict("name"_a = spawnable.mLabel,
+                                     "category"_a = ModuleCategoryName((ModuleCategory)category),
+                                     "effect"_a = isEffect,
+                                     "experimental"_a = !isEffect && factory->IsExperimental(spawnable.mLabel)));
+         }
+      }
+      return types;
    });
+   ///returns every module type that module.spawn() can create. "effect" types are spawned inside an effectchain.
+   ///example: [t["name"] for t in bespoke.get_module_types() if t["category"] == "modulator"]
+   m.def("get_control_info", [](std::string path)
+   {
+      IUIControl* control = FindControlFromScript(path);
+      float min = 0, max = 1;
+      control->GetRange(min, max);
+      py::dict info("path"_a = control->Path(),
+                    "type"_a = ControlTypeName(control),
+                    "value"_a = control->GetValue(),
+                    "min"_a = min,
+                    "max"_a = max,
+                    "display"_a = control->GetDisplayValue(control->GetValue()),
+                    "showing"_a = control->IsShowing());
+      auto options = GetControlOptions(control);
+      if (!options.empty())
+      {
+         py::list optionList;
+         for (const auto& option : options)
+            optionList.append(py::dict("label"_a = option.first, "value"_a = option.second));
+         info["options"] = optionList;
+      }
+      if (auto* textEntry = dynamic_cast<TextEntry*>(control))
+         info["text"] = std::string(textEntry->GetText());
+      return info;
+   });
+   ///example: info = bespoke.get_control_info("oscillator~osc")  # type, value, min, max, display, options
+   m.def("set_control", [](std::string path, float value)
+   {
+      IUIControl* control = FindControlFromScript(path);
+      control->SetValue(value, ScriptModule::sMostRecentRunTime);
+      return control->GetValue();
+   });
+   ///sets the value immediately (me.set() applies it on the next update) and returns the resulting value
+   ///example: bespoke.set_control("filter~biquad~F", 800)
+   m.def("set_control_label", [](std::string path, std::string label)
+   {
+      IUIControl* control = FindControlFromScript(path);
+      auto options = GetControlOptions(control);
+      for (const auto& option : options)
+      {
+         if (option.first == label)
+         {
+            control->SetValue(option.second, ScriptModule::sMostRecentRunTime);
+            return control->GetValue();
+         }
+      }
+      std::string known;
+      for (const auto& option : options)
+         known += (known.empty() ? "" : ", ") + option.first;
+      throw py::value_error("'" + label + "' is not an option of " + path + " (options: " + known + ")");
+   });
+   ///selects a dropdown or radio button entry by its label
+   ///example: bespoke.set_control_label("oscillator~osc", "saw")
    m.def("location_recall", [](char location)
    {
       TheSynth->GetLocationZoomer()->MoveToLocation(location);
@@ -971,6 +1154,26 @@ PYBIND11_EMBEDDED_MODULE(module, m)
       spawnable.mLabel = moduleType;
       return TheSynth->SpawnModuleOnTheFly(spawnable, x, y);
    }, py::return_value_policy::reference);
+   m.def("spawn", [](std::string moduleType, float x, float y, std::string name)
+   {
+      //like create(), but also accepts effect types (spawned inside an effectchain), as listed by bespoke.get_module_types()
+      ModuleFactory* factory = TheSynth->GetModuleFactory();
+      for (int category = kModuleCategory_Note; category < kModuleCategory_Unknown; ++category)
+      {
+         for (const auto& spawnable : factory->GetSpawnableModules((ModuleCategory)category))
+         {
+            if (spawnable.mLabel == moduleType)
+            {
+               IDrawableModule* module = TheSynth->SpawnModuleOnTheFly(spawnable, x, y, true, name);
+               if (module == nullptr)
+                  throw py::value_error("could not spawn '" + moduleType + "'");
+               return module;
+            }
+         }
+      }
+      throw py::value_error("unknown module type '" + moduleType + "' (see bespoke.get_module_types())");
+   }, "type"_a, "x"_a, "y"_a, "name"_a = "", py::return_value_policy::reference);
+   ///example: lowpass = module.spawn("biquad", 100, 300, name="lowpass")
    py::class_<IDrawableModule>(m, "module")
       .def("set_position", [](IDrawableModule& module, float x, float y)
       {
@@ -1047,6 +1250,86 @@ PYBIND11_EMBEDDED_MODULE(module, m)
       {
          return module.Name();
       })
+      .def("get_path", [](IDrawableModule& module)
+      {
+         return module.Path();
+      })
+      ///example: path = me.get_caller().get_path()  # e.g. "prefab~oscillator"
+      .def("get_type", [](IDrawableModule& module)
+      {
+         return module.GetTypeName();
+      })
+      .def("get_category", [](IDrawableModule& module)
+      {
+         return std::string(ModuleCategoryName(module.GetModuleCategory()));
+      })
+      .def("get_cable_sources", [](IDrawableModule& module)
+      {
+         std::vector<py::dict> ret;
+         auto sources = module.GetPatchCableSources();
+         for (int i = 0; i < (int)sources.size(); ++i)
+         {
+            if (sources[i] == nullptr)
+               continue;
+            std::vector<std::string> targets;
+            for (auto* cable : sources[i]->GetPatchCables())
+            {
+               if (cable != nullptr && cable->GetTarget() != nullptr)
+                  targets.push_back(cable->GetTarget()->Path());
+            }
+            ret.push_back(py::dict("index"_a = i, "type"_a = ConnectionTypeName(sources[i]->GetConnectionType()), "targets"_a = targets));
+         }
+         return ret;
+      })
+      ///returns one entry per output: its index, connection type ("audio", "note", "modulator", ...) and target paths
+      .def("add_cable", [](IDrawableModule& module, int cableSourceIndex, std::string targetPath)
+      {
+         PatchCableSource* source = GetCableSource(module, cableSourceIndex);
+         IClickable* target = FindCableTarget(targetPath);
+         source->FindValidTargets();
+         if (!source->IsValidTarget(target))
+            throw py::value_error(targetPath + " can't receive a " + ConnectionTypeName(source->GetConnectionType()) + " cable from " + module.Path());
+         if (source->GetAllowMultipleTargets())
+            source->AddPatchCable(target);
+         else
+            source->SetTarget(target);
+      })
+      ///adds a cable without replacing existing ones (set_target() replaces)
+      ///example: lfo.add_cable(0, "filter~biquad~F")
+      .def("remove_cable", [](IDrawableModule& module, int cableSourceIndex, std::string targetPath)
+      {
+         PatchCableSource* source = GetCableSource(module, cableSourceIndex);
+         for (auto* cable : source->GetPatchCables())
+         {
+            if (cable != nullptr && cable->GetTarget() != nullptr && cable->GetTarget()->Path() == targetPath)
+            {
+               source->RemovePatchCable(cable);
+               return;
+            }
+         }
+         throw py::key_error(module.Path() + " output " + std::to_string(cableSourceIndex) + " has no cable to '" + targetPath + "'");
+      })
+      .def("clear_cables", [](IDrawableModule& module, int cableSourceIndex)
+      {
+         GetCableSource(module, cableSourceIndex)->ClearPatchCables();
+      })
+      .def("get_settings", [](IDrawableModule& module)
+      {
+         py::dict settings;
+         for (auto* val : module.GetSaveData().GetSavedValues())
+         {
+            switch (val->mType)
+            {
+               case ModuleSaveData::kInt: settings[py::str(val->mProperty)] = val->mInt; break;
+               case ModuleSaveData::kFloat: settings[py::str(val->mProperty)] = val->mFloat; break;
+               case ModuleSaveData::kBool: settings[py::str(val->mProperty)] = val->mBool; break;
+               case ModuleSaveData::kString: settings[py::str(val->mProperty)] = std::string(val->mString); break;
+            }
+         }
+         return settings;
+      })
+      ///the module's settings (from its settings menu), as saved in the patch. read-only.
+      ///example: voices = module.get("karplus").get_settings().get("voicelimit")
       .def("delete", [](IDrawableModule& module)
       {
          module.GetOwningContainer()->DeleteModule(&module, !K(fail));
