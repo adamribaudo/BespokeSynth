@@ -53,6 +53,8 @@
 #include "PatchCable.h"
 #include "PatchCableSource.h"
 #include "IAudioSource.h"
+#include "Canvas.h"
+#include "CanvasElement.h"
 #include "Slider.h"
 #include "Checkbox.h"
 #include "DropdownList.h"
@@ -1508,6 +1510,29 @@ PYBIND11_EMBEDDED_MODULE(module, m)
          return py::dict("sample_rate"_a = gSampleRate, "channels"_a = channels);
       })
       ///returns the output's most recent audio (about 0.1 s, the history its cable draws), oldest sample first: {"sample_rate": ..., "channels": [[...], ...]}
+      .def("get_canvas_notes", [](IDrawableModule& module)
+      {
+         //notecanvas and notelooper keep their notes as NoteCanvasElements on a Canvas control
+         for (auto* control : module.GetUIControls())
+         {
+            auto* canvas = dynamic_cast<Canvas*>(control);
+            if (canvas == nullptr)
+               continue;
+            float measures = canvas->GetLength();
+            std::vector<py::dict> notes;
+            for (auto* element : canvas->GetElements())
+            {
+               auto* note = dynamic_cast<NoteCanvasElement*>(element);
+               if (note == nullptr)
+                  continue;
+               notes.push_back(py::dict("start"_a = note->GetStart() * measures, "end"_a = note->GetEnd() * measures,
+                                        "pitch"_a = note->GetPitch(), "velocity"_a = note->GetVelocity()));
+            }
+            return py::dict("measures"_a = measures, "notes"_a = notes);
+         }
+         throw py::value_error(module.Path() + " has no note canvas");
+      })
+      ///returns the notes on a notecanvas or notelooper: {"measures": loop length, "notes": [{"start", "end" (in measures), "pitch", "velocity" (0-1)}, ...]}
       .def("add_cable",[](IDrawableModule& module, int cableSourceIndex, std::string targetPath)
       {
          PatchCableSource* source = GetCableSource(module, cableSourceIndex);
