@@ -296,6 +296,8 @@ public:
    std::string GetDeviceOut() const { return mDeviceOut; }
    UIControlConnection* GetConnectionForControl(MidiMessageType messageType, int control);
    UIControlConnection* GetConnectionForCableSource(const PatchCableSource* source);
+   const std::list<UIControlConnection*>& GetConnections() const { return mConnections; }
+   void RemoveConnection(int control, MidiMessageType messageType, int channel, int page);
    void ResyncControllerState();
 
    void SetVelocityMult(float mult) { mVelocityMult = mult; }
@@ -385,7 +387,6 @@ private:
 
    void ConnectDevice();
    void MidiReceived(MidiMessageType messageType, int control, float scaledValue, int rawValue, int channel);
-   void RemoveConnection(int control, MidiMessageType messageType, int channel, int page);
    int GetNumConnectionsOnPage(int page);
    void SetEntirePageToZero(int page);
    void BuildControllerList();

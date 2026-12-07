@@ -146,6 +146,32 @@ namespace
       return target;
    }
 
+   std::string MidiTypeName(MidiMessageType type)
+   {
+      switch (type)
+      {
+         case kMidiMessage_Control: return "cc";
+         case kMidiMessage_Note: return "note";
+         case kMidiMessage_Program: return "program";
+         case kMidiMessage_PitchBend: return "pitchbend";
+      }
+      return "unknown";
+   }
+
+   std::string MidiControlTypeName(ControlType type)
+   {
+      switch (type)
+      {
+         case kControlType_Slider: return "slider";
+         case kControlType_SetValue: return "setvalue";
+         case kControlType_Toggle: return "toggle";
+         case kControlType_Direct: return "direct";
+         case kControlType_SetValueOnRelease: return "setvalueonrelease";
+         case kControlType_Default: return "default";
+      }
+      return "unknown";
+   }
+
    PatchCableSource* GetCableSource(IDrawableModule& module, int index)
    {
       auto sources = module.GetPatchCableSources();
@@ -881,7 +907,60 @@ PYBIND11_EMBEDDED_MODULE(midicontroller, m)
       .def("resync_controller_state", [](MidiController& midicontroller)
       {
          midicontroller.ResyncControllerState();
-      });
+      })
+      .def("get_connections", [](MidiController& midicontroller)
+      {
+         std::vector<py::dict> ret;
+         for (auto* connection : midicontroller.GetConnections())
+         {
+            IUIControl* uicontrol = connection->GetUIControl();
+            ret.push_back(py::dict("type"_a = MidiTypeName(connection->mMessageType), "control"_a = connection->mControl,
+                                   "channel"_a = connection->mChannel, "page"_a = connection->mPage, "pageless"_a = connection->mPageless,
+                                   "path"_a = uicontrol ? uicontrol->Path() : std::string(), "special"_a = connection->mSpecialBinding != kSpecialBinding_None,
+                                   "control_type"_a = MidiControlTypeName(connection->mType), "value"_a = connection->mValue,
+                                   "midi_off"_a = connection->mMidiOffValue, "midi_on"_a = connection->mMidiOnValue, "scale"_a = connection->mScaleOutput,
+                                   "increment"_a = connection->mIncrementAmount, "twoway"_a = connection->mTwoWay, "feedback"_a = connection->mFeedbackControl));
+         }
+         return ret;
+      })
+      ///returns every mapping: its message (type "cc", "note", "program" or "pitchbend", control number, channel, -1 for any), page and the control path it drives
+      .def("remove_connection", [](MidiController& midicontroller, MidiMessageType messageType, int control, int channel, int page)
+      {
+         size_t before = midicontroller.GetConnections().size();
+         midicontroller.RemoveConnection(control, messageType, channel, page);
+         return midicontroller.GetConnections().size() < before;
+      }, "messageType"_a, "control"_a, "channel"_a = -1, "page"_a = 0)
+      ///removes the mapping for that message; returns whether there was one
+      .def("get_recent_input", [](MidiController& midicontroller, float seconds)
+      {
+         struct Input
+         {
+            MidiMessageType type;
+            int control;
+            float value;
+            double ago;
+         };
+         std::vector<Input> inputs;
+         const MidiMessageType types[] = { kMidiMessage_Control, kMidiMessage_Note, kMidiMessage_Program, kMidiMessage_PitchBend };
+         for (MidiMessageType type : types)
+         {
+            int count = (type == kMidiMessage_PitchBend) ? 1 : 128;
+            for (int i = 0; i < count; ++i)
+            {
+               int control = (type == kMidiMessage_PitchBend) ? MIDI_PITCH_BEND_CONTROL_NUM : i;
+               const ControlLayoutElement& element = midicontroller.GetLayoutControl(control, type);
+               double ago = (gTime - element.mLastActivityTime) / 1000.0;
+               if (ago <= seconds)
+                  inputs.push_back({ type, control, element.mLastValue, ago });
+            }
+         }
+         std::sort(inputs.begin(), inputs.end(), [](const Input& a, const Input& b) { return a.ago < b.ago; });
+         std::vector<py::dict> ret;
+         for (const Input& input : inputs)
+            ret.push_back(py::dict("type"_a = MidiTypeName(input.type), "control"_a = input.control, "value"_a = input.value, "seconds_ago"_a = input.ago));
+         return ret;
+      }, "seconds"_a = 5.0f);
+      ///returns each message received in the last `seconds`, newest first: type, control number, its last value (0-1) and seconds_ago
 }
 
 PYBIND11_EMBEDDED_MODULE(linnstrument, m)
