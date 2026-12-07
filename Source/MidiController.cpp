@@ -2583,6 +2583,23 @@ void MidiController::SetUpFromSaveData()
    ResyncControllerState();
 }
 
+bool MidiController::SetDevice(const std::string& deviceInName)
+{
+   //what picking the device from the "controller" dropdown does
+   BuildControllerList();
+   for (int i = 0; i < mControllerList->GetNumValues(); ++i)
+   {
+      if (mControllerList->GetElement(i).mLabel == deviceInName)
+      {
+         mControllerIndex = mControllerList->GetElement(i).mValue;
+         ConnectDevice();
+         OnDeviceChanged();
+         return true;
+      }
+   }
+   return false;
+}
+
 void MidiController::UpdateControllerIndex()
 {
    mControllerIndex = -1;

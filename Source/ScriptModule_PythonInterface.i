@@ -961,6 +961,27 @@ PYBIND11_EMBEDDED_MODULE(midicontroller, m)
          return ret;
       }, "seconds"_a = 5.0f);
       ///returns each message received in the last `seconds`, newest first: type, control number, its last value (0-1) and seconds_ago
+      .def("get_devices", [](MidiController& midicontroller)
+      {
+         return MidiController::GetAvailableInputDevices();
+      })
+      ///returns the names of the MIDI input devices a midicontroller can listen to
+      .def("get_device", [](MidiController& midicontroller)
+      {
+         return midicontroller.GetDeviceIn();
+      })
+      ///returns the name of the device this midicontroller listens to, or "" for none
+      .def("set_device", [](MidiController& midicontroller, std::string device)
+      {
+         if (!midicontroller.SetDevice(device))
+         {
+            std::string names;
+            for (const auto& name : MidiController::GetAvailableInputDevices())
+               names += (names.empty() ? "" : ", ") + name;
+            throw py::value_error("no MIDI input named '" + device + "'; devices: " + names);
+         }
+      }, "device"_a)
+      ///connects this midicontroller to a MIDI input device, as picking it from the "controller" dropdown does
 }
 
 PYBIND11_EMBEDDED_MODULE(linnstrument, m)

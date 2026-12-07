@@ -299,6 +299,7 @@ public:
    const std::list<UIControlConnection*>& GetConnections() const { return mConnections; }
    void RemoveConnection(int control, MidiMessageType messageType, int channel, int page);
    void ResyncControllerState();
+   bool SetDevice(const std::string& deviceInName);
 
    void SetVelocityMult(float mult) { mVelocityMult = mult; }
    void SetUseChannelAsVoice(bool use) { mUseChannelAsVoice = use; }
