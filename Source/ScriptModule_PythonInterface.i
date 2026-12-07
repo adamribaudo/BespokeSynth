@@ -959,7 +959,7 @@ PYBIND11_EMBEDDED_MODULE(midicontroller, m)
          for (const Input& input : inputs)
             ret.push_back(py::dict("type"_a = MidiTypeName(input.type), "control"_a = input.control, "value"_a = input.value, "seconds_ago"_a = input.ago));
          return ret;
-      }, "seconds"_a = 5.0f);
+      }, "seconds"_a = 5.0f)
       ///returns each message received in the last `seconds`, newest first: type, control number, its last value (0-1) and seconds_ago
       .def("get_devices", [](MidiController& midicontroller)
       {
@@ -980,7 +980,7 @@ PYBIND11_EMBEDDED_MODULE(midicontroller, m)
                names += (names.empty() ? "" : ", ") + name;
             throw py::value_error("no MIDI input named '" + device + "'; devices: " + names);
          }
-      }, "device"_a)
+      }, "device"_a);
       ///connects this midicontroller to a MIDI input device, as picking it from the "controller" dropdown does
 }
 
