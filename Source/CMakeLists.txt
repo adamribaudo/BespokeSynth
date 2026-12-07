@@ -315,6 +315,16 @@ target_sources(BespokeSynth PRIVATE
     SprayEffect.h
     KickSynth.cpp
     KickSynth.h
+    PhatChorusEffect.cpp
+    PhatChorusEffect.h
+    WahEffect.cpp
+    WahEffect.h
+    SoftSaturationEffect.cpp
+    SoftSaturationEffect.h
+    ExciterEffect.cpp
+    ExciterEffect.h
+    Dist2Effect.cpp
+    Dist2Effect.h
     DiscontinuitySmoother.cpp
     DiscontinuitySmoother.h
     DistortionEffect.cpp

@@ -50,6 +50,11 @@
 #include "NinjaDelayEffect.h"
 #include "ChorusEffect.h"
 #include "SprayEffect.h"
+#include "PhatChorusEffect.h"
+#include "WahEffect.h"
+#include "SoftSaturationEffect.h"
+#include "ExciterEffect.h"
+#include "Dist2Effect.h"
 
 #define REGISTER_EFFECT(class, name) Register(#name, &(class ::Create), class ::kModuleSaveStateRev);
 
@@ -81,6 +86,11 @@ EffectFactory::EffectFactory()
    Register("jeskola-ninja-delay", &(NinjaDelayEffect::Create), NinjaDelayEffect::kModuleSaveStateRev);
    Register("whitenoise-chorus", &(ChorusEffect::Create), ChorusEffect::kModuleSaveStateRev);
    Register("fsm-sprayman", &(SprayEffect::Create), SprayEffect::kModuleSaveStateRev);
+   Register("fsm-phatman", &(PhatChorusEffect::Create), PhatChorusEffect::kModuleSaveStateRev);
+   Register("fsm-wahpro2", &(WahEffect::Create), WahEffect::kModuleSaveStateRev);
+   Register("graue-softsat", &(SoftSaturationEffect::Create), SoftSaturationEffect::kModuleSaveStateRev);
+   Register("oomek-exciter", &(ExciterEffect::Create), ExciterEffect::kModuleSaveStateRev);
+   Register("elak-dist2", &(Dist2Effect::Create), Dist2Effect::kModuleSaveStateRev);
 }
 
 void EffectFactory::Register(std::string type, CreateEffectFn creator, int saveStateRev)
