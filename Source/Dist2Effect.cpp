@@ -36,7 +36,7 @@ void Dist2Effect::CreateUIControls()
    UIBLOCK0();
    DROPDOWN(mKindSelector, "kind", (int*)(&mKind), 60);
    FLOATSLIDER_DIGITS(mIntervalSlider, "interval", &mIntervalMs, 0, 6, 3);
-   FLOATSLIDER(mAmountSlider, "amount", &mAmountDb, -60, 0);
+   FLOATSLIDER(mAmountSlider, "amount", &mAmountDb, -24, 6); //above 0dB the random values exceed full scale and are clipped there
    ENDUIBLOCK(mWidth, mHeight);
 
    mKindSelector->AddLabel("replace", (int)Kind::kReplace);
@@ -44,6 +44,13 @@ void Dist2Effect::CreateUIControls()
    mKindSelector->AddLabel("rectify", (int)Kind::kRectify);
 
    mIntervalSlider->SetMode(FloatSlider::kSquare);
+   UpdateAmountShowing();
+}
+
+void Dist2Effect::UpdateAmountShowing()
+{
+   //"rectify" uses no random values, so its amount would do nothing
+   mAmountSlider->SetShowing(mKind != Kind::kRectify);
 }
 
 void Dist2Effect::ProcessAudio(double time, ChannelBuffer* buffer)
@@ -114,6 +121,7 @@ void Dist2Effect::DrawModule()
    if (!mEnabled)
       return;
 
+   UpdateAmountShowing(); //the kind can also change by loading or modulation, without DropdownUpdated
    mKindSelector->Draw();
    mIntervalSlider->Draw();
    mAmountSlider->Draw();
@@ -131,4 +139,6 @@ void Dist2Effect::FloatSliderUpdated(FloatSlider* slider, float oldVal, double t
 
 void Dist2Effect::DropdownUpdated(DropdownList* list, int oldVal, double time)
 {
+   if (list == mKindSelector)
+      UpdateAmountShowing();
 }

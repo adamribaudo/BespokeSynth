@@ -65,11 +65,15 @@ private:
    //IDrawableModule
    void DrawModule() override;
 
+   void UpdateAmountShowing();
+
    Kind mKind{ Kind::kReplace };
    float mIntervalMs{ 2000.0f / 44100 }; //the original's interval of 1 (a scatter every 2nd sample) at Buzz's usual 44.1kHz
-   float mAmountDb{ -36.12f }; //the original's default level of 512, out of 32768
+   //the original defaulted to 512 out of 32768 (-36dB), where a replaced sample is all but silent and the amount
+   //is inaudible on a full-level sound; the range here starts where it begins to be heard
+   float mAmountDb{ -6 };
    float mAmountLinear{ 0 };
-   float mAmountLinearDb{ 1 }; //the dB mAmountLinear was computed for; 1 never matches, so the first sample computes it
+   float mAmountLinearDb{ 1000 }; //the dB mAmountLinear was computed for; out of range, so the first sample computes it
 
    DropdownList* mKindSelector{ nullptr };
    FloatSlider* mIntervalSlider{ nullptr };
