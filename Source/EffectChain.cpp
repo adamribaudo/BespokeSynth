@@ -142,6 +142,13 @@ void EffectChain::Process(double time)
 
          mEffects[i]->ProcessAudio(time, GetBuffer());
 
+         if (!fullyWet && GetBuffer()->NumActiveChannels() > mDryBuffer.NumActiveChannels())
+         { //the effect made a mono signal stereo (e.g. a chorus): widen the dry copy to match
+            mDryBuffer.SetNumActiveChannels(GetBuffer()->NumActiveChannels());
+            for (int ch = 1; ch < mDryBuffer.NumActiveChannels(); ++ch)
+               BufferCopy(mDryBuffer.GetChannel(ch), mDryBuffer.GetChannel(0), bufferSize);
+         }
+
          //step the sliders through the buffer, unless ComputeSliders(0) above found none that change over it
          bool slidersStatic = ShouldSkipComputeSliders();
          if (fullyWet)
@@ -182,6 +189,8 @@ void EffectChain::Process(double time)
 
       mEffectMutex.unlock();
    }
+
+   SyncOutputBuffer(GetBuffer()->NumActiveChannels()); //an effect may have widened the signal since SyncBuffers()
 
    for (int ch = 0; ch < GetBuffer()->NumActiveChannels(); ++ch)
    {
