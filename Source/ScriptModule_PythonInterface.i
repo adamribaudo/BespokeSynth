@@ -52,6 +52,7 @@
 #include "ModuleFactory.h"
 #include "PatchCable.h"
 #include "PatchCableSource.h"
+#include "IAudioSource.h"
 #include "Slider.h"
 #include "Checkbox.h"
 #include "DropdownList.h"
@@ -1376,7 +1377,36 @@ PYBIND11_EMBEDDED_MODULE(module, m)
          return ret;
       })
       ///returns one entry per output: its index, connection type ("audio", "note", "modulator", ...) and target paths
-      .def("add_cable", [](IDrawableModule& module, int cableSourceIndex, std::string targetPath)
+      .def("get_audio_buffer", [](IDrawableModule& module, int cableSourceIndex)
+      {
+         PatchCableSource* source = GetCableSource(module, cableSourceIndex);
+         if (source->GetConnectionType() != kConnectionType_Audio)
+            throw py::value_error(module.Path() + " output " + std::to_string(cableSourceIndex) + " is not an audio output");
+         //the same buffer the cable draws its waveform from
+         RollingBuffer* buffer = source->GetOverrideVizBuffer();
+         if (buffer == nullptr)
+         {
+            auto* audioSource = dynamic_cast<IAudioSource*>(source->GetOwner());
+            if (audioSource == nullptr)
+               throw py::value_error(module.Path() + " output " + std::to_string(cableSourceIndex) + " keeps no audio history");
+            buffer = audioSource->GetVizBuffer();
+         }
+         int size = buffer->Size();
+         std::vector<std::vector<float>> channels;
+         for (int ch = 0; ch < buffer->NumChannels(); ++ch)
+         {
+            //the write position is the oldest sample, so read from there to get time order
+            const float* data = buffer->GetRawBuffer()->GetChannel(ch);
+            int start = buffer->GetRawBufferOffset(ch);
+            std::vector<float> samples(size);
+            for (int i = 0; i < size; ++i)
+               samples[i] = data[(start + i) % size];
+            channels.push_back(std::move(samples));
+         }
+         return py::dict("sample_rate"_a = gSampleRate, "channels"_a = channels);
+      })
+      ///returns the output's most recent audio (about 0.1 s, the history its cable draws), oldest sample first: {"sample_rate": ..., "channels": [[...], ...]}
+      .def("add_cable",[](IDrawableModule& module, int cableSourceIndex, std::string targetPath)
       {
          PatchCableSource* source = GetCableSource(module, cableSourceIndex);
          IClickable* target = FindCableTarget(targetPath);
