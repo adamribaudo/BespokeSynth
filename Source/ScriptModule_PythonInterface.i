@@ -800,7 +800,7 @@ PYBIND11_EMBEDDED_MODULE(sampleplayer, m)
       ScriptModule::sMostRecentLineExecutedModule->ClearContext();
       return ret;
    }, py::return_value_policy::reference);
-   py::class_<SamplePlayer, IDrawableModule>(m, "sampleplayer")
+   py::class_<SamplePlayer, IDrawableModule>(m, "sampleplayer", py::multiple_inheritance())
       .def("set_cue_point", [](SamplePlayer& player, int pitch, float startSeconds, float lengthSeconds, float speed)
       {
          player.SetCuePoint(pitch, startSeconds, lengthSeconds, speed);
@@ -836,7 +836,7 @@ PYBIND11_EMBEDDED_MODULE(midicontroller, m)
       ScriptModule::sMostRecentLineExecutedModule->ClearContext();
       return ret;
    }, py::return_value_policy::reference);
-   py::class_<MidiController, IDrawableModule> midiControllerClass(m, "midicontroller");
+   py::class_<MidiController, IDrawableModule> midiControllerClass(m, "midicontroller", py::multiple_inheritance());
    py::enum_<MidiMessageType>(midiControllerClass, "MidiMessageType")
       .value("Note", MidiMessageType::kMidiMessage_Note)
       .value("Control", MidiMessageType::kMidiMessage_Control)
@@ -1096,7 +1096,7 @@ PYBIND11_EMBEDDED_MODULE(drumplayer, m)
       ScriptModule::sMostRecentLineExecutedModule->ClearContext();
       return ret;
    }, py::return_value_policy::reference);
-   py::class_<DrumPlayer, IDrawableModule>(m, "drumplayer")
+   py::class_<DrumPlayer, IDrawableModule>(m, "drumplayer", py::multiple_inheritance())
       .def("import_sampleplayer_cue", [](DrumPlayer& drumPlayer, SamplePlayer* samplePlayer, int srcCueIndex, int destHitIndex)
       {
          drumPlayer.ImportSampleCuePoint(samplePlayer, srcCueIndex, destHitIndex);
@@ -1113,7 +1113,7 @@ PYBIND11_EMBEDDED_MODULE(vstplugin, m)
       ScriptModule::sMostRecentLineExecutedModule->ClearContext();
       return ret;
    }, py::return_value_policy::reference);
-   py::class_<VSTPlugin, IDrawableModule> vstpluginClass(m, "vstplugin");
+   py::class_<VSTPlugin, IDrawableModule> vstpluginClass(m, "vstplugin", py::multiple_inheritance());
       vstpluginClass
          .def("send_cc", [](VSTPlugin& vstplugin, int ctl, int value, int channel)
       {
@@ -1206,7 +1206,7 @@ PYBIND11_EMBEDDED_MODULE(beats, m)
       ScriptModule::sMostRecentLineExecutedModule->ClearContext();
       return ret;
    }, py::return_value_policy::reference);
-   py::class_<Beats, IDrawableModule>(m, "beats")
+   py::class_<Beats, IDrawableModule>(m, "beats", py::multiple_inheritance())
       .def("add_sample", [](Beats& beats, std::string sample)
       {
          std::vector<std::string> files;
