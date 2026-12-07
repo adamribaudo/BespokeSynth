@@ -77,10 +77,10 @@ EffectFactory::EffectFactory()
    //Register("formant", &(FormantFilterEffect::Create));
    REGISTER_EFFECT(ButterworthFilterEffect, butterworth);
    REGISTER_EFFECT(GainStageEffect, gainstage);
-   REGISTER_EFFECT(MultitapDelayEffect, multitapdelay);
-   REGISTER_EFFECT(NinjaDelayEffect, ninjadelay);
-   REGISTER_EFFECT(ChorusEffect, chorus);
-   REGISTER_EFFECT(SprayEffect, spray);
+   Register("jeskola-delay", &(MultitapDelayEffect::Create), MultitapDelayEffect::kModuleSaveStateRev);
+   Register("jeskola-ninja-delay", &(NinjaDelayEffect::Create), NinjaDelayEffect::kModuleSaveStateRev);
+   Register("whitenoise-chorus", &(ChorusEffect::Create), ChorusEffect::kModuleSaveStateRev);
+   Register("fsm-sprayman", &(SprayEffect::Create), SprayEffect::kModuleSaveStateRev);
 }
 
 void EffectFactory::Register(std::string type, CreateEffectFn creator, int saveStateRev)
