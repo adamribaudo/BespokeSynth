@@ -305,6 +305,8 @@ target_sources(BespokeSynth PRIVATE
     DebugAudioSource.h
     DelayEffect.cpp
     DelayEffect.h
+    MultitapDelayEffect.cpp
+    MultitapDelayEffect.h
     DiscontinuitySmoother.cpp
     DiscontinuitySmoother.h
     DistortionEffect.cpp
