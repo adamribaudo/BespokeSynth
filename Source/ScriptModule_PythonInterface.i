@@ -949,6 +949,8 @@ PYBIND11_EMBEDDED_MODULE(midicontroller, m)
             {
                int control = (type == kMidiMessage_PitchBend) ? MIDI_PITCH_BEND_CONTROL_NUM : i;
                const ControlLayoutElement& element = midicontroller.GetLayoutControl(control, type);
+               if (element.mLastActivityTime < 0) //never received; starts at -9999
+                  continue;
                double ago = (gTime - element.mLastActivityTime) / 1000.0;
                if (ago <= seconds)
                   inputs.push_back({ type, control, element.mLastValue, ago });
