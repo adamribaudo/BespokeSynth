@@ -151,7 +151,8 @@ void MultitapDelayEffect::ProcessAudio(double time, ChannelBuffer* buffer)
          Tap& tap = mTaps[t];
          //a modulated time follows the modulator directly; otherwise glide
          float delayMs = tap.mTimeSlider->GetModulator() != nullptr ? tap.mTimeMs : tap.mDelayRamp.Value(time);
-         delaySamps[t] = ofClamp(delayMs / gInvSampleRateMs - 1, 0, tap.mBuffer.Size() - 2);
+         //GetSample(n) is the sample written n samples ago for n >= 1 (n = 0 is the oldest), so read at the delay itself, at least 1
+         delaySamps[t] = ofClamp(delayMs / gInvSampleRateMs, 1, tap.mBuffer.Size() - 2);
       }
 
       for (int ch = 0; ch < numChannels; ++ch)
