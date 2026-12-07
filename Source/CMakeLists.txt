@@ -307,6 +307,14 @@ target_sources(BespokeSynth PRIVATE
     DelayEffect.h
     MultitapDelayEffect.cpp
     MultitapDelayEffect.h
+    NinjaDelayEffect.cpp
+    NinjaDelayEffect.h
+    ChorusEffect.cpp
+    ChorusEffect.h
+    SprayEffect.cpp
+    SprayEffect.h
+    KickSynth.cpp
+    KickSynth.h
     DiscontinuitySmoother.cpp
     DiscontinuitySmoother.h
     DistortionEffect.cpp

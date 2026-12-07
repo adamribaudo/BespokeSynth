@@ -97,6 +97,7 @@
 #include "DebugAudioSource.h"
 #include "TimerDisplay.h"
 #include "DrumSynth.h"
+#include "KickSynth.h"
 //#include "EigenChorder.h"
 #include "PitchBender.h"
 //#include "EigenharpNoteSource.h"
@@ -358,6 +359,7 @@ ModuleFactory::ModuleFactory()
    REGISTER(Lissajous, lissajous, kModuleCategory_Audio);
    REGISTER(TimerDisplay, timerdisplay, kModuleCategory_Other);
    REGISTER(DrumSynth, drumsynth, kModuleCategory_Synth);
+   REGISTER(KickSynth, kicksynth, kModuleCategory_Synth);
    //REGISTER(EigenChorder, eigenchorder, kModuleCategory_Note);
    REGISTER(PitchBender, pitchbender, kModuleCategory_Note);
    //REGISTER(EigenharpNoteSource, eigenharpnotesource, kModuleCategory_Instrument);

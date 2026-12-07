@@ -47,6 +47,9 @@
 #include "GainStageEffect.h"
 #include "DJFilterEffect.h"
 #include "MultitapDelayEffect.h"
+#include "NinjaDelayEffect.h"
+#include "ChorusEffect.h"
+#include "SprayEffect.h"
 
 #define REGISTER_EFFECT(class, name) Register(#name, &(class ::Create), class ::kModuleSaveStateRev);
 
@@ -75,6 +78,9 @@ EffectFactory::EffectFactory()
    REGISTER_EFFECT(ButterworthFilterEffect, butterworth);
    REGISTER_EFFECT(GainStageEffect, gainstage);
    REGISTER_EFFECT(MultitapDelayEffect, multitapdelay);
+   REGISTER_EFFECT(NinjaDelayEffect, ninjadelay);
+   REGISTER_EFFECT(ChorusEffect, chorus);
+   REGISTER_EFFECT(SprayEffect, spray);
 }
 
 void EffectFactory::Register(std::string type, CreateEffectFn creator, int saveStateRev)
