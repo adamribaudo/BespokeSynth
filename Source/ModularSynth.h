@@ -141,6 +141,8 @@ public:
    bool IsReady();
    bool IsAudioPaused() const { return mAudioPaused; }
    void SetAudioPaused(bool paused) { mAudioPaused = paused; }
+   bool IsRunningWithoutAudioDevice() const { return mRunningWithoutAudioDevice; }
+   void SetRunningWithoutAudioDevice(bool without) { mRunningWithoutAudioDevice = without; }
 
    void AddMidiDevice(MidiDevice* device);
    void ArrangeAudioSourceDependencies();
@@ -466,6 +468,7 @@ private:
    NoteOutputQueue* mNoteOutputQueue{ nullptr };
 
    bool mAudioPaused{ false };
+   bool mRunningWithoutAudioDevice{ false };
    bool mIsLoadingState{ false };
    bool mArrangeDependenciesWhenLoadCompletes{ false };
 

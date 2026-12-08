@@ -428,8 +428,15 @@ public:
             SetGlobalSampleRateAndBufferSize(roundToInt(loadedSetup.sampleRate), gBufferSize / UserPrefs.oversampling.Get());
          }
 #endif
-         if (outputDevice != kAutoDevice && outputDevice != kNoneDevice &&
-             loadedSetup.outputDeviceName.toStdString() != outputDevice)
+         if (outputDevice == kNoneDevice && inputDevice == kNoneDevice)
+         {
+            //no device at all: patches load and can be edited (scripts included), but no audio is processed,
+            //so the transport stands still. lets several instances run side by side without fighting over devices
+            ofLog() << "running without an audio device";
+            mSynth.SetRunningWithoutAudioDevice(true);
+         }
+         else if (outputDevice != kAutoDevice && outputDevice != kNoneDevice &&
+                  loadedSetup.outputDeviceName.toStdString() != outputDevice)
          {
             mSynth.SetFatalError("error setting output device to '" + outputDevice + "', fix this in userprefs.json (use \"auto\" for default device)" +
                                  "\n\n\nvalid devices:\n" + GetAudioDevices());
