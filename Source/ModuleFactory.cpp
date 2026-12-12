@@ -359,7 +359,8 @@ ModuleFactory::ModuleFactory()
    REGISTER(Lissajous, lissajous, kModuleCategory_Audio);
    REGISTER(TimerDisplay, timerdisplay, kModuleCategory_Other);
    REGISTER(DrumSynth, drumsynth, kModuleCategory_Synth);
-   REGISTER(KickSynth, fsm-kickxp, kModuleCategory_Synth);
+   //what REGISTER expands to, with the name quoted: clang-format would space out the hyphen in a bare macro argument
+   Register("fsm-kickxp", &(KickSynth::Create), &(KickSynth::CanCreate), kModuleCategory_Synth, false, false, KickSynth::AcceptsAudio(), KickSynth::AcceptsNotes(), KickSynth::AcceptsPulses(), KickSynth::kModuleSaveStateRev);
    //REGISTER(EigenChorder, eigenchorder, kModuleCategory_Note);
    REGISTER(PitchBender, pitchbender, kModuleCategory_Note);
    //REGISTER(EigenharpNoteSource, eigenharpnotesource, kModuleCategory_Instrument);
