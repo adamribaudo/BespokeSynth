@@ -43,7 +43,7 @@ using namespace juce;
 namespace
 {
    //"--render <seconds> <file.wav>" on the command line: open the project with no audio device, render it offline
-   //(as fast as the cpu allows, block by block), write the main stereo output to a wav file, and quit.
+   //(as fast as the cpu allows, block by block), write the main stereo output to a 32-bit float wav, and quit.
    //"--render-stems <seconds> <folder>" writes mix.wav, then one wav per sound source with every other source muted
    struct RenderRequest
    {
@@ -594,8 +594,8 @@ public:
       return UserPrefs.audio_output_device.Get();
    }
 
-   //sound sources: modules whose audio output is cabled somewhere and which no audio cable feeds (synths, samplers,
-   //instrument plugins...). muting all but one of them leaves that one's sound, through everything it passes through
+   //sound sources: enabled modules whose audio output is cabled somewhere and which no audio cable feeds (synths,
+   //samplers, instrument plugins...). muting all but one of them leaves that one's sound, through everything it feeds
    static std::vector<IDrawableModule*> FindAudioSources(ModularSynth& synth)
    {
       std::vector<IDrawableModule*> modules;
@@ -621,7 +621,7 @@ public:
                   fedAudio.insert(target);
             }
          }
-         if (sends)
+         if (sends && module->IsEnabled())
             sendAudio.push_back(module);
       }
       std::vector<IDrawableModule*> sources;
@@ -631,6 +631,45 @@ public:
             sources.push_back(module);
       }
       return sources;
+   }
+
+   //"vstplugin2 (FSM KickXP) > gain > splitter > output 1, output 2": where a source's audio goes, breadth first
+   static std::string DescribeChain(IDrawableModule* source)
+   {
+      auto label = [](IDrawableModule* module)
+      {
+         std::string title = module->GetTitleLabel();
+         return title != module->Name() && !title.empty() ? module->Path() + " (" + title + ")" : module->Path();
+      };
+      std::string description = label(source);
+      std::set<IDrawableModule*> seen{ source };
+      std::vector<IDrawableModule*> layer{ source };
+      while (!layer.empty())
+      {
+         std::vector<IDrawableModule*> next;
+         for (auto* module : layer)
+         {
+            for (auto* cableSource : module->GetPatchCableSources())
+            {
+               if (cableSource == nullptr || cableSource->GetConnectionType() != kConnectionType_Audio)
+                  continue;
+               for (auto* cable : cableSource->GetPatchCables())
+               {
+                  if (cable == nullptr || cable->GetTarget() == nullptr)
+                     continue;
+                  auto* target = dynamic_cast<IDrawableModule*>(cable->GetTarget());
+                  if (target == nullptr)
+                     target = cable->GetTarget()->GetModuleParent();
+                  if (target != nullptr && seen.insert(target).second)
+                     next.push_back(target);
+               }
+            }
+         }
+         for (size_t i = 0; i < next.size(); ++i)
+            description += (i == 0 ? " > " : ", ") + label(next[i]);
+         layer = next;
+      }
+      return description;
    }
 
    //one pass per call: first the full mix, then (for stems) each sound source alone. returns true when all are done
@@ -646,7 +685,10 @@ public:
       {
          request.mFile.createDirectory();
          for (auto* source : FindAudioSources(mSynth))
+         {
             mStemSources.push_back(source->Path());
+            mStemChains.push_back(DescribeChain(source));
+         }
          RenderOffline(request.mFile.getChildFile("mix.wav"), request.mSeconds);
          mRenderLog << "mix.wav: everything\n";
       }
@@ -667,7 +709,7 @@ public:
          std::string name = juce::String(mRenderPass).paddedLeft('0', 2).toStdString() + "_" +
                             File::createLegalFileName(juce::String(solo).replaceCharacter('~', '-')).toStdString() + ".wav";
          float peak = RenderOffline(request.mFile.getChildFile(name), request.mSeconds);
-         mRenderLog << name << ": " << solo << (peak > 0 ? "" : " (silent)") << "\n";
+         mRenderLog << name << ": " << mStemChains[mRenderPass - 1] << (peak > .0001f ? "" : "  [silent]") << "\n";
       }
 
       ++mRenderPass;
@@ -706,7 +748,7 @@ public:
          return 0;
       }
       WavAudioFormat wavFormat;
-      std::unique_ptr<AudioFormatWriter> writer(wavFormat.createWriterFor(stream.get(), fileSampleRate, 2, 24, StringPairArray(), 0));
+      std::unique_ptr<AudioFormatWriter> writer(wavFormat.createWriterFor(stream.get(), fileSampleRate, 2, 32, StringPairArray(), 0));
       if (writer == nullptr)
       {
          ofLog() << "render: couldn't make a wav writer for " << path;
@@ -1091,6 +1133,7 @@ private:
    bool mRenderStarted{ false };
    int mRenderPass{ 0 };
    std::vector<std::string> mStemSources;
+   std::vector<std::string> mStemChains;
    std::stringstream mRenderLog;
 
    //motion trails draw each frame over the last one instead of clearing it. android doesn't keep the last frame's
