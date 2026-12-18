@@ -750,8 +750,8 @@ public:
             mRenderExitCode = kRenderSoloNotFound;
             return true;
          }
-         float peak = RenderOffline(request.mFile, mRenderSeconds);
-         if (mRenderExitCode == kRenderOK && peak <= kSilentPeak)
+         float level = RenderOffline(request.mFile, mRenderSeconds);
+         if (mRenderExitCode == kRenderOK && level <= kSilentLevel)
             mRenderExitCode = kRenderSilent;
          return true;
       }
@@ -778,8 +778,8 @@ public:
          CutOtherSources(solo);
          std::string name = juce::String(mRenderPass).paddedLeft('0', 2).toStdString() + "_" +
                             File::createLegalFileName(juce::String(solo).replaceCharacter('~', '-')).toStdString() + ".wav";
-         float peak = RenderOffline(request.mFile.getChildFile(name), mRenderSeconds);
-         mRenderLog << name << ": " << mStemChains[mRenderPass - 1] << (peak > kSilentPeak ? "" : "  [silent]") << "\n";
+         float level = RenderOffline(request.mFile.getChildFile(name), mRenderSeconds);
+         mRenderLog << name << ": " << mStemChains[mRenderPass - 1] << (level > kSilentLevel ? "" : "  [silent]") << "\n";
       }
 
       ++mRenderPass;
@@ -795,7 +795,7 @@ public:
 
    //runs the audio callback's work here on the main thread, which is safe because no device is open to run it too.
    //the main thread's own work (Poll: scripts, queued events) runs between blocks at the frame rate, in rendered time.
-   //returns the peak level written
+   //returns the rms level written
    float RenderOffline(const juce::File& file, double seconds)
    {
       const int blockSize = gBufferSize / UserPrefs.oversampling.Get();
@@ -835,7 +835,7 @@ public:
       const int pollInterval = MAX(blockSize, (int)(fileSampleRate / UserPrefs.target_framerate.Get()));
       int64 rendered = 0;
       int sinceLastPoll = 0;
-      float peak = 0;
+      double sumOfSquares = 0;
       double startMs = Time::getMillisecondCounterHiRes();
       while (rendered < totalSamples)
       {
@@ -844,9 +844,10 @@ public:
          int count = (int)MIN((int64)blockSize, totalSamples - rendered);
          writer->writeFromFloatArrays(outputPtrs.data(), 2, count);
          for (int ch = 0; ch < 2; ++ch)
-            peak = MAX(peak, FloatVectorOperations::findMaximum(outputs[ch].data(), count));
-         for (int ch = 0; ch < 2; ++ch)
-            peak = MAX(peak, -FloatVectorOperations::findMinimum(outputs[ch].data(), count));
+         {
+            for (int i = 0; i < count; ++i)
+               sumOfSquares += (double)outputs[ch][i] * outputs[ch][i];
+         }
          rendered += count;
          sinceLastPoll += blockSize;
          if (sinceLastPoll >= pollInterval)
@@ -857,7 +858,7 @@ public:
       }
       writer.reset();
       ofLog() << "render: wrote " << seconds << " s to " << path << " in " << (Time::getMillisecondCounterHiRes() - startMs) / 1000 << " s";
-      return peak;
+      return rendered > 0 ? (float)std::sqrt(sumOfSquares / (2.0 * rendered)) : 0;
    }
 
 #if BESPOKE_ANDROID
@@ -1208,7 +1209,9 @@ private:
    bool mRenderStarted{ false };
    int mRenderPass{ 0 };
    int mRenderExitCode{ kRenderOK };
-   static constexpr float kSilentPeak = .0001f; //-80 dBFS
+   //-70 dBFS rms. a stem whose source plays nothing can still pick up clicks from the rest of the patch (one old patch
+   //left -77 dB rms with -51 dB peaks), so judge by rms, not peak
+   static constexpr float kSilentLevel = .000316f;
    double mRenderSeconds{ 0 };
    std::vector<std::string> mStemSources;
    std::vector<std::string> mStemChains;
