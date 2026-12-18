@@ -499,6 +499,10 @@ public:
             //so the transport stands still. lets several instances run side by side without fighting over devices
             ofLog() << "running without an audio device";
             mSynth.SetRunningWithoutAudioDevice(true);
+            //an offline render feeds the synth buffers itself. make them before the project loads: output modules
+            //list the channels that exist when they're created, and pick theirs from that list
+            if (GetRenderRequest().IsRequested())
+               mSynth.InitIOBuffers(GetRenderInputCount(), GetRenderOutputCount());
          }
          else if (outputDevice != kAutoDevice && outputDevice != kNoneDevice &&
                   loadedSetup.outputDeviceName.toStdString() != outputDevice)
@@ -719,6 +723,9 @@ public:
       return true;
    }
 
+   static int GetRenderInputCount() { return MAX(UserPrefs.max_input_channels.Get(), 2); }
+   static int GetRenderOutputCount() { return MAX(UserPrefs.max_output_channels.Get(), 2); }
+
    //runs the audio callback's work here on the main thread, which is safe because no device is open to run it too.
    //the main thread's own work (Poll: scripts, queued events) runs between blocks at the frame rate, in rendered time.
    //returns the peak level written
@@ -726,9 +733,8 @@ public:
    {
       const int blockSize = gBufferSize / UserPrefs.oversampling.Get();
       const double fileSampleRate = gSampleRate / UserPrefs.oversampling.Get();
-      const int numInputs = MAX(UserPrefs.max_input_channels.Get(), 2);
-      const int numOutputs = MAX(UserPrefs.max_output_channels.Get(), 2);
-      mSynth.InitIOBuffers(numInputs, numOutputs);
+      const int numInputs = GetRenderInputCount();
+      const int numOutputs = GetRenderOutputCount();
 
       std::vector<std::vector<float>> inputs(numInputs, std::vector<float>(blockSize, 0));
       std::vector<std::vector<float>> outputs(numOutputs, std::vector<float>(blockSize, 0));
