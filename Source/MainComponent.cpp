@@ -19,6 +19,8 @@ using namespace juce;
 #include "UserPrefs.h"
 #include "FixedBlockAudioAdapter.h"
 
+#include <cstdio>
+#include <cstdlib>
 #include <set>
 #include <sstream>
 #if BESPOKE_IOS
@@ -45,14 +47,29 @@ namespace
 {
    //"--render <length> <file.wav>" on the command line: open the project with no audio device, render it offline
    //(as fast as the cpu allows, block by block), write the main stereo output to a 32-bit float wav, and quit.
-   //"--render-stems <length> <folder>" writes mix.wav, then one wav per sound source with every other source muted
+   //"--render-stems <length> <folder>" writes mix.wav, then one wav per sound source with every other source muted.
+   //"--solo <module>" with --render plays only that sound source, and "--list-sources <file.txt>" writes the sound
+   //sources ("<path>\t<chain>" per line) and quits, so a script can render the stems in parallel processes.
+   //rendering exits straight after writing, without tearing the project down, with one of these codes
+   enum RenderExitCode
+   {
+      kRenderOK = 0,
+      kRenderFailed = 1,
+      kRenderSilent = 2,
+      kRenderSoloNotFound = 3,
+      kRenderProjectDidNotLoad = 4
+   };
+
    struct RenderRequest
    {
       double mSeconds{ 0 }; //length: "30" is seconds,
       double mBars{ 0 }; //"16bars" (or "16bar", "16b") is bars at the project's tempo and time signature
       juce::File mFile; //the wav, or the folder for stems
       bool mStems{ false };
-      bool IsRequested() const { return mSeconds > 0 || mBars > 0; }
+      std::string mSolo;
+      juce::File mListFile;
+      bool IsListing() const { return mListFile != juce::File(); }
+      bool IsRequested() const { return mSeconds > 0 || mBars > 0 || IsListing(); }
    };
 
    const RenderRequest& GetRenderRequest()
@@ -75,6 +92,13 @@ namespace
                request.mFile = File::getCurrentWorkingDirectory().getChildFile(args[i + 2]);
                request.mStems = stems;
             }
+         }
+         for (int i = 0; i + 1 < args.size(); ++i)
+         {
+            if (args[i] == "--solo")
+               request.mSolo = args[i + 1].toStdString();
+            if (args[i] == "--list-sources")
+               request.mListFile = File::getCurrentWorkingDirectory().getChildFile(args[i + 1]);
          }
          return request;
       }();
@@ -199,21 +223,14 @@ public:
       if (GetRenderRequest().IsRequested() && !mRenderStarted)
       {
          if (mSynth.HasFatalError())
-         {
-            ofLog() << "render: not rendering, bespoke couldn't start";
-            mRenderStarted = true;
-            JUCEApplicationBase::quit();
-            return;
-         }
+            ExitAfterRender(kRenderFailed);
          //give the patch a moment after (re)loading: scripts run on init, plugins finish opening
          if (mSynth.IsInitialized() && !mSynth.IsLoadingState() && ++mRenderSettleFrames > kRenderSettleFrames)
          {
+            if (mSynth.GetLastSavePath().empty()) //no project given, or it couldn't be read
+               ExitAfterRender(kRenderProjectDidNotLoad);
             if (RunNextRenderJob(GetRenderRequest()))
-            {
-               mRenderStarted = true;
-               JUCEApplicationBase::quit();
-               return;
-            }
+               ExitAfterRender(mRenderExitCode);
             //the next pass starts from a freshly loaded patch, so every file starts at the same moment
             mSynth.OpenSaveStateFile(mSynth.GetLastSavePath());
             mRenderSettleFrames = 0;
@@ -683,15 +700,59 @@ public:
    }
 
    //one pass per call: first the full mix, then (for stems) each sound source alone. returns true when all are done
+   //skip tearing the project down: nothing more needs saving, plugins can be slow to close, and a crash while closing
+   //would hide whether the render worked
+   [[noreturn]] static void ExitAfterRender(int code)
+   {
+      std::fflush(nullptr);
+      std::_Exit(code);
+   }
+
+   //cut the audio cables of every sound source but this one. false if it isn't a sound source
+   bool CutOtherSources(const std::string& solo)
+   {
+      bool found = false;
+      for (auto* source : FindAudioSources(mSynth))
+      {
+         if (source->Path() == solo)
+         {
+            found = true;
+            continue;
+         }
+         for (auto* cableSource : source->GetPatchCableSources())
+         {
+            if (cableSource != nullptr && cableSource->GetConnectionType() == kConnectionType_Audio)
+               cableSource->ClearPatchCables();
+         }
+      }
+      return found;
+   }
+
    bool RunNextRenderJob(const RenderRequest& request)
    {
+      if (request.IsListing())
+      {
+         std::stringstream list;
+         for (auto* source : FindAudioSources(mSynth))
+            list << source->Path() << "\t" << DescribeChain(source) << "\n";
+         mRenderExitCode = request.mListFile.replaceWithText(list.str()) ? kRenderOK : kRenderFailed;
+         return true;
+      }
+
       //bars are counted at the tempo the project loads with (a tempo change while rendering doesn't change the length)
       if (mRenderPass == 0)
          mRenderSeconds = request.mBars > 0 ? request.mBars * TheTransport->MsPerBar() / 1000 : request.mSeconds;
 
       if (!request.mStems)
       {
-         RenderOffline(request.mFile, mRenderSeconds);
+         if (!request.mSolo.empty() && !CutOtherSources(request.mSolo))
+         {
+            mRenderExitCode = kRenderSoloNotFound;
+            return true;
+         }
+         float peak = RenderOffline(request.mFile, mRenderSeconds);
+         if (mRenderExitCode == kRenderOK && peak <= kSilentPeak)
+            mRenderExitCode = kRenderSilent;
          return true;
       }
 
@@ -714,26 +775,18 @@ public:
       {
          //the patch was just reloaded, so look the sources up again and cut the others' audio cables
          std::string solo = mStemSources[mRenderPass - 1];
-         for (auto* source : FindAudioSources(mSynth))
-         {
-            if (source->Path() == solo)
-               continue;
-            for (auto* cableSource : source->GetPatchCableSources())
-            {
-               if (cableSource != nullptr && cableSource->GetConnectionType() == kConnectionType_Audio)
-                  cableSource->ClearPatchCables();
-            }
-         }
+         CutOtherSources(solo);
          std::string name = juce::String(mRenderPass).paddedLeft('0', 2).toStdString() + "_" +
                             File::createLegalFileName(juce::String(solo).replaceCharacter('~', '-')).toStdString() + ".wav";
          float peak = RenderOffline(request.mFile.getChildFile(name), mRenderSeconds);
-         mRenderLog << name << ": " << mStemChains[mRenderPass - 1] << (peak > .0001f ? "" : "  [silent]") << "\n";
+         mRenderLog << name << ": " << mStemChains[mRenderPass - 1] << (peak > kSilentPeak ? "" : "  [silent]") << "\n";
       }
 
       ++mRenderPass;
       if (mRenderPass <= (int)mStemSources.size())
          return false;
-      request.mFile.getChildFile("stems.txt").replaceWithText(mRenderLog.str());
+      if (!request.mFile.getChildFile("stems.txt").replaceWithText(mRenderLog.str()))
+         mRenderExitCode = kRenderFailed;
       return true;
    }
 
@@ -765,6 +818,7 @@ public:
       if (stream == nullptr)
       {
          ofLog() << "render: couldn't write " << path;
+         mRenderExitCode = kRenderFailed;
          return 0;
       }
       WavAudioFormat wavFormat;
@@ -772,6 +826,7 @@ public:
       if (writer == nullptr)
       {
          ofLog() << "render: couldn't make a wav writer for " << path;
+         mRenderExitCode = kRenderFailed;
          return 0;
       }
       stream.release(); //the writer owns it now
@@ -1152,6 +1207,8 @@ private:
    int mRenderSettleFrames{ 0 };
    bool mRenderStarted{ false };
    int mRenderPass{ 0 };
+   int mRenderExitCode{ kRenderOK };
+   static constexpr float kSilentPeak = .0001f; //-80 dBFS
    double mRenderSeconds{ 0 };
    std::vector<std::string> mStemSources;
    std::vector<std::string> mStemChains;

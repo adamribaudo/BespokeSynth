@@ -74,6 +74,10 @@ public:
                       << "  --render <length> <file.wav>    Render the project offline, with no audio device, then quit.\n"
                       << "                                  length is seconds (30) or bars at the project's tempo (16bars)\n"
                       << "  --render-stems <length> <dir>   Same, as mix.wav plus one wav per sound source, each alone\n"
+                      << "  --solo <module>                 With --render: only this sound source plays\n"
+                      << "  --list-sources <file.txt>       Write the project's sound sources and their chains, then quit\n"
+                      << "  (a render exits with 0 when done, 2 when the result is silent, 3 when --solo names no\n"
+                      << "   sound source, 4 when the project didn't load, 1 when it couldn't write the file)\n"
                       << "  -h, --help                      Print help\n"
                       << "  -v, --version                   Print version\n"
                       << std::flush;
