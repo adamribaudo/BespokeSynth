@@ -684,8 +684,8 @@ public:
    {
       const int blockSize = gBufferSize / UserPrefs.oversampling.Get();
       const double fileSampleRate = gSampleRate / UserPrefs.oversampling.Get();
-      const int numInputs = std::max(UserPrefs.max_input_channels.Get(), 2);
-      const int numOutputs = std::max(UserPrefs.max_output_channels.Get(), 2);
+      const int numInputs = MAX(UserPrefs.max_input_channels.Get(), 2);
+      const int numOutputs = MAX(UserPrefs.max_output_channels.Get(), 2);
       mSynth.InitIOBuffers(numInputs, numOutputs);
 
       std::vector<std::vector<float>> inputs(numInputs, std::vector<float>(blockSize, 0));
@@ -715,7 +715,7 @@ public:
       stream.release(); //the writer owns it now
 
       const int64 totalSamples = (int64)std::llround(seconds * fileSampleRate);
-      const int pollInterval = std::max(blockSize, (int)(fileSampleRate / UserPrefs.target_framerate.Get()));
+      const int pollInterval = MAX(blockSize, (int)(fileSampleRate / UserPrefs.target_framerate.Get()));
       int64 rendered = 0;
       int sinceLastPoll = 0;
       float peak = 0;
@@ -724,12 +724,12 @@ public:
       {
          mSynth.AudioIn(inputPtrs.data(), blockSize, numInputs);
          mSynth.AudioOut(outputPtrs.data(), blockSize, numOutputs);
-         int count = (int)std::min<int64>(blockSize, totalSamples - rendered);
+         int count = (int)MIN((int64)blockSize, totalSamples - rendered);
          writer->writeFromFloatArrays(outputPtrs.data(), 2, count);
          for (int ch = 0; ch < 2; ++ch)
-            peak = std::max(peak, FloatVectorOperations::findMaximum(outputs[ch].data(), count));
+            peak = MAX(peak, FloatVectorOperations::findMaximum(outputs[ch].data(), count));
          for (int ch = 0; ch < 2; ++ch)
-            peak = std::max(peak, -FloatVectorOperations::findMinimum(outputs[ch].data(), count));
+            peak = MAX(peak, -FloatVectorOperations::findMinimum(outputs[ch].data(), count));
          rendered += count;
          sinceLastPoll += blockSize;
          if (sinceLastPoll >= pollInterval)
