@@ -10,11 +10,16 @@ using namespace juce;
 #define NANOVG_GLES2_IMPLEMENTATION
 #include "nanovg/nanovg_gl.h"
 #include "ModularSynth.h"
+#include "PatchCable.h"
+#include "PatchCableSource.h"
 #include "SynthGlobals.h"
 #include "Push2Control.h" //TODO(Ryan) remove
 #include "SpaceMouseControl.h"
 #include "UserPrefs.h"
 #include "FixedBlockAudioAdapter.h"
+
+#include <set>
+#include <sstream>
 #if BESPOKE_IOS
 #include "IOSAudioSession.h"
 #include "IOSDiagnostics.h"
@@ -35,6 +40,42 @@ using namespace juce;
  This component lives inside our window, and this is where you should put all
  your controls and content.
  */
+namespace
+{
+   //"--render <seconds> <file.wav>" on the command line: open the project with no audio device, render it offline
+   //(as fast as the cpu allows, block by block), write the main stereo output to a wav file, and quit.
+   //"--render-stems <seconds> <folder>" writes mix.wav, then one wav per sound source with every other source muted
+   struct RenderRequest
+   {
+      double mSeconds{ 0 };
+      juce::File mFile; //the wav, or the folder for stems
+      bool mStems{ false };
+      bool IsRequested() const { return mSeconds > 0; }
+   };
+
+   const RenderRequest& GetRenderRequest()
+   {
+      static const RenderRequest sRequest = []
+      {
+         RenderRequest request;
+         auto args = JUCEApplication::getCommandLineParameterArray();
+         for (int i = 0; i + 2 < args.size(); ++i)
+         {
+            bool mix = args[i] == "--render" && args[i + 2].endsWithIgnoreCase(".wav");
+            bool stems = args[i] == "--render-stems";
+            if ((mix || stems) && args[i + 1].getDoubleValue() > 0)
+            {
+               request.mSeconds = args[i + 1].getDoubleValue();
+               request.mFile = File::getCurrentWorkingDirectory().getChildFile(args[i + 2]);
+               request.mStems = stems;
+            }
+         }
+         return request;
+      }();
+      return sRequest;
+   }
+}
+
 class MainContentComponent : public OpenGLAppComponent,
                              public AudioIODeviceCallback,
                              public FileDragAndDropTarget,
@@ -148,6 +189,30 @@ public:
       mSynth.Poll();
       if (sBenchRenderFrames != nullptr)
          mBenchPollMs += Time::getMillisecondCounterHiRes() - pollStart;
+
+      if (GetRenderRequest().IsRequested() && !mRenderStarted)
+      {
+         if (mSynth.HasFatalError())
+         {
+            ofLog() << "render: not rendering, bespoke couldn't start";
+            mRenderStarted = true;
+            JUCEApplicationBase::quit();
+            return;
+         }
+         //give the patch a moment after (re)loading: scripts run on init, plugins finish opening
+         if (mSynth.IsInitialized() && !mSynth.IsLoadingState() && ++mRenderSettleFrames > kRenderSettleFrames)
+         {
+            if (RunNextRenderJob(GetRenderRequest()))
+            {
+               mRenderStarted = true;
+               JUCEApplicationBase::quit();
+               return;
+            }
+            //the next pass starts from a freshly loaded patch, so every file starts at the same moment
+            mSynth.OpenSaveStateFile(mSynth.GetLastSavePath());
+            mRenderSettleFrames = 0;
+         }
+      }
 
 #if BESPOKE_IOS
       if (auto* peer = getPeer())
@@ -509,6 +574,8 @@ public:
 
    std::string GetInputDeviceName() const
    {
+      if (GetRenderRequest().IsRequested())
+         return kNoneDevice; //offline rendering drives the audio itself
       std::string inputDevice = UserPrefs.audio_input_device.Get();
 #if BESPOKE_MOBILE
       //iOS also has a single combined device, but keep "none" so we don't open (and prompt for) the microphone
@@ -522,7 +589,158 @@ public:
 
    std::string GetOutputDeviceName() const
    {
+      if (GetRenderRequest().IsRequested())
+         return kNoneDevice;
       return UserPrefs.audio_output_device.Get();
+   }
+
+   //sound sources: modules whose audio output is cabled somewhere and which no audio cable feeds (synths, samplers,
+   //instrument plugins...). muting all but one of them leaves that one's sound, through everything it passes through
+   static std::vector<IDrawableModule*> FindAudioSources(ModularSynth& synth)
+   {
+      std::vector<IDrawableModule*> modules;
+      synth.GetAllModules(modules);
+      std::set<IDrawableModule*> fedAudio;
+      std::vector<IDrawableModule*> sendAudio;
+      for (auto* module : modules)
+      {
+         bool sends = false;
+         for (auto* source : module->GetPatchCableSources())
+         {
+            if (source == nullptr || source->GetConnectionType() != kConnectionType_Audio)
+               continue;
+            for (auto* cable : source->GetPatchCables())
+            {
+               if (cable == nullptr || cable->GetTarget() == nullptr)
+                  continue;
+               sends = true;
+               auto* target = dynamic_cast<IDrawableModule*>(cable->GetTarget());
+               if (target == nullptr)
+                  target = cable->GetTarget()->GetModuleParent();
+               if (target != nullptr && target != module)
+                  fedAudio.insert(target);
+            }
+         }
+         if (sends)
+            sendAudio.push_back(module);
+      }
+      std::vector<IDrawableModule*> sources;
+      for (auto* module : sendAudio)
+      {
+         if (fedAudio.count(module) == 0)
+            sources.push_back(module);
+      }
+      return sources;
+   }
+
+   //one pass per call: first the full mix, then (for stems) each sound source alone. returns true when all are done
+   bool RunNextRenderJob(const RenderRequest& request)
+   {
+      if (!request.mStems)
+      {
+         RenderOffline(request.mFile, request.mSeconds);
+         return true;
+      }
+
+      if (mRenderPass == 0)
+      {
+         request.mFile.createDirectory();
+         for (auto* source : FindAudioSources(mSynth))
+            mStemSources.push_back(source->Path());
+         RenderOffline(request.mFile.getChildFile("mix.wav"), request.mSeconds);
+         mRenderLog << "mix.wav: everything\n";
+      }
+      else
+      {
+         //the patch was just reloaded, so look the sources up again and cut the others' audio cables
+         std::string solo = mStemSources[mRenderPass - 1];
+         for (auto* source : FindAudioSources(mSynth))
+         {
+            if (source->Path() == solo)
+               continue;
+            for (auto* cableSource : source->GetPatchCableSources())
+            {
+               if (cableSource != nullptr && cableSource->GetConnectionType() == kConnectionType_Audio)
+                  cableSource->ClearPatchCables();
+            }
+         }
+         std::string name = juce::String(mRenderPass).paddedLeft('0', 2).toStdString() + "_" +
+                            File::createLegalFileName(juce::String(solo).replaceCharacter('~', '-')).toStdString() + ".wav";
+         float peak = RenderOffline(request.mFile.getChildFile(name), request.mSeconds);
+         mRenderLog << name << ": " << solo << (peak > 0 ? "" : " (silent)") << "\n";
+      }
+
+      ++mRenderPass;
+      if (mRenderPass <= (int)mStemSources.size())
+         return false;
+      request.mFile.getChildFile("stems.txt").replaceWithText(mRenderLog.str());
+      return true;
+   }
+
+   //runs the audio callback's work here on the main thread, which is safe because no device is open to run it too.
+   //the main thread's own work (Poll: scripts, queued events) runs between blocks at the frame rate, in rendered time.
+   //returns the peak level written
+   float RenderOffline(const juce::File& file, double seconds)
+   {
+      const int blockSize = gBufferSize / UserPrefs.oversampling.Get();
+      const double fileSampleRate = gSampleRate / UserPrefs.oversampling.Get();
+      const int numInputs = std::max(UserPrefs.max_input_channels.Get(), 2);
+      const int numOutputs = std::max(UserPrefs.max_output_channels.Get(), 2);
+      mSynth.InitIOBuffers(numInputs, numOutputs);
+
+      std::vector<std::vector<float>> inputs(numInputs, std::vector<float>(blockSize, 0));
+      std::vector<std::vector<float>> outputs(numOutputs, std::vector<float>(blockSize, 0));
+      std::vector<const float*> inputPtrs;
+      std::vector<float*> outputPtrs;
+      for (auto& channel : inputs)
+         inputPtrs.push_back(channel.data());
+      for (auto& channel : outputs)
+         outputPtrs.push_back(channel.data());
+
+      std::string path = file.getFullPathName().toStdString();
+      file.deleteFile();
+      auto stream = file.createOutputStream();
+      if (stream == nullptr)
+      {
+         ofLog() << "render: couldn't write " << path;
+         return 0;
+      }
+      WavAudioFormat wavFormat;
+      std::unique_ptr<AudioFormatWriter> writer(wavFormat.createWriterFor(stream.get(), fileSampleRate, 2, 24, StringPairArray(), 0));
+      if (writer == nullptr)
+      {
+         ofLog() << "render: couldn't make a wav writer for " << path;
+         return 0;
+      }
+      stream.release(); //the writer owns it now
+
+      const int64 totalSamples = (int64)std::llround(seconds * fileSampleRate);
+      const int pollInterval = std::max(blockSize, (int)(fileSampleRate / UserPrefs.target_framerate.Get()));
+      int64 rendered = 0;
+      int sinceLastPoll = 0;
+      float peak = 0;
+      double startMs = Time::getMillisecondCounterHiRes();
+      while (rendered < totalSamples)
+      {
+         mSynth.AudioIn(inputPtrs.data(), blockSize, numInputs);
+         mSynth.AudioOut(outputPtrs.data(), blockSize, numOutputs);
+         int count = (int)std::min<int64>(blockSize, totalSamples - rendered);
+         writer->writeFromFloatArrays(outputPtrs.data(), 2, count);
+         for (int ch = 0; ch < 2; ++ch)
+            peak = std::max(peak, FloatVectorOperations::findMaximum(outputs[ch].data(), count));
+         for (int ch = 0; ch < 2; ++ch)
+            peak = std::max(peak, -FloatVectorOperations::findMinimum(outputs[ch].data(), count));
+         rendered += count;
+         sinceLastPoll += blockSize;
+         if (sinceLastPoll >= pollInterval)
+         {
+            sinceLastPoll -= pollInterval;
+            mSynth.Poll();
+         }
+      }
+      writer.reset();
+      ofLog() << "render: wrote " << seconds << " s to " << path << " in " << (Time::getMillisecondCounterHiRes() - startMs) / 1000 << " s";
+      return peak;
    }
 
 #if BESPOKE_ANDROID
@@ -868,6 +1086,12 @@ private:
    double mBenchPollMs{ 0 };
    double mBenchStartTime{ 0 };
    std::vector<double> mBenchRenderTimes;
+   static constexpr int kRenderSettleFrames = 60;
+   int mRenderSettleFrames{ 0 };
+   bool mRenderStarted{ false };
+   int mRenderPass{ 0 };
+   std::vector<std::string> mStemSources;
+   std::stringstream mRenderLog;
 
    //motion trails draw each frame over the last one instead of clearing it. android doesn't keep the last frame's
    //pixels after a swap unless the surface is asked to, which not every GPU can do, and drawing over whatever is left

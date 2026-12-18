@@ -307,6 +307,7 @@ public:
    void ScheduleEnvelopeEditorSpawn(ADSRDisplay* adsrDisplay);
 
    bool IsLoadingState() const { return mIsLoadingState; }
+   bool IsInitialized() const { return mInitialized; } //the startup patch or layout has been loaded
    bool IsLoadingModule() const { return mIsLoadingModule; }
    bool IsDuplicatingModule() const { return !mCurrentlyDuplicatingModules.empty(); }
    IClickable* FindTargetInDuplicate(const std::string& path) const;
