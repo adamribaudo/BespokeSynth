@@ -32,11 +32,13 @@ param(
    # a prefs file other than userprefs.json (its sample rate, buffer size and oversampling apply; no device opens)
    [string] $Prefs,
    # default: this checkout's Release build
-   [string] $Exe = (Join-Path $PSScriptRoot "..\..\build\Source\BespokeSynth_artefacts\Release\BespokeSynth.exe")
+   [string] $Exe
 )
 $ErrorActionPreference = "Stop"
 
 $Data = if ($env:BESPOKE_DATA_DIR) { $env:BESPOKE_DATA_DIR } else { Join-Path $env:USERPROFILE "Documents\BespokeSynth" }
+# windows powershell doesn't set $PSScriptRoot yet when parameter defaults are worked out
+if (-not $Exe) { $Exe = Join-Path $PSScriptRoot "..\..\build\Source\BespokeSynth_artefacts\Release\BespokeSynth.exe" }
 if (-not (Test-Path $Exe)) { throw "No Bespoke at ${Exe}: build it, or give its path with -Exe" }
 $Exe = (Resolve-Path $Exe).Path
 
