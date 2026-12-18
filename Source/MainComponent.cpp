@@ -12,6 +12,7 @@ using namespace juce;
 #include "ModularSynth.h"
 #include "PatchCable.h"
 #include "PatchCableSource.h"
+#include "Transport.h"
 #include "SynthGlobals.h"
 #include "Push2Control.h" //TODO(Ryan) remove
 #include "SpaceMouseControl.h"
@@ -42,15 +43,16 @@ using namespace juce;
  */
 namespace
 {
-   //"--render <seconds> <file.wav>" on the command line: open the project with no audio device, render it offline
+   //"--render <length> <file.wav>" on the command line: open the project with no audio device, render it offline
    //(as fast as the cpu allows, block by block), write the main stereo output to a 32-bit float wav, and quit.
-   //"--render-stems <seconds> <folder>" writes mix.wav, then one wav per sound source with every other source muted
+   //"--render-stems <length> <folder>" writes mix.wav, then one wav per sound source with every other source muted
    struct RenderRequest
    {
-      double mSeconds{ 0 };
+      double mSeconds{ 0 }; //length: "30" is seconds,
+      double mBars{ 0 }; //"16bars" (or "16bar", "16b") is bars at the project's tempo and time signature
       juce::File mFile; //the wav, or the folder for stems
       bool mStems{ false };
-      bool IsRequested() const { return mSeconds > 0; }
+      bool IsRequested() const { return mSeconds > 0 || mBars > 0; }
    };
 
    const RenderRequest& GetRenderRequest()
@@ -65,7 +67,11 @@ namespace
             bool stems = args[i] == "--render-stems";
             if ((mix || stems) && args[i + 1].getDoubleValue() > 0)
             {
-               request.mSeconds = args[i + 1].getDoubleValue();
+               juce::String length = args[i + 1].trim().toLowerCase();
+               if (length.endsWith("bars") || length.endsWith("bar") || length.endsWith("b"))
+                  request.mBars = length.getDoubleValue();
+               else
+                  request.mSeconds = length.getDoubleValue();
                request.mFile = File::getCurrentWorkingDirectory().getChildFile(args[i + 2]);
                request.mStems = stems;
             }
@@ -679,9 +685,13 @@ public:
    //one pass per call: first the full mix, then (for stems) each sound source alone. returns true when all are done
    bool RunNextRenderJob(const RenderRequest& request)
    {
+      //bars are counted at the tempo the project loads with (a tempo change while rendering doesn't change the length)
+      if (mRenderPass == 0)
+         mRenderSeconds = request.mBars > 0 ? request.mBars * TheTransport->MsPerBar() / 1000 : request.mSeconds;
+
       if (!request.mStems)
       {
-         RenderOffline(request.mFile, request.mSeconds);
+         RenderOffline(request.mFile, mRenderSeconds);
          return true;
       }
 
@@ -693,7 +703,11 @@ public:
             mStemSources.push_back(source->Path());
             mStemChains.push_back(DescribeChain(source));
          }
-         RenderOffline(request.mFile.getChildFile("mix.wav"), request.mSeconds);
+         mRenderLog << "length: " << mRenderSeconds << " s";
+         if (request.mBars > 0)
+            mRenderLog << " (" << request.mBars << " bars of " << TheTransport->GetTimeSigTop() << "/" << TheTransport->GetTimeSigBottom() << " at " << TheTransport->GetTempo() << " bpm)";
+         mRenderLog << "\n";
+         RenderOffline(request.mFile.getChildFile("mix.wav"), mRenderSeconds);
          mRenderLog << "mix.wav: everything\n";
       }
       else
@@ -712,7 +726,7 @@ public:
          }
          std::string name = juce::String(mRenderPass).paddedLeft('0', 2).toStdString() + "_" +
                             File::createLegalFileName(juce::String(solo).replaceCharacter('~', '-')).toStdString() + ".wav";
-         float peak = RenderOffline(request.mFile.getChildFile(name), request.mSeconds);
+         float peak = RenderOffline(request.mFile.getChildFile(name), mRenderSeconds);
          mRenderLog << name << ": " << mStemChains[mRenderPass - 1] << (peak > .0001f ? "" : "  [silent]") << "\n";
       }
 
@@ -1138,6 +1152,7 @@ private:
    int mRenderSettleFrames{ 0 };
    bool mRenderStarted{ false };
    int mRenderPass{ 0 };
+   double mRenderSeconds{ 0 };
    std::vector<std::string> mStemSources;
    std::vector<std::string> mStemChains;
    std::stringstream mRenderLog;

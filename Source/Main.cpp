@@ -71,8 +71,9 @@ public:
                       << "\n"
                       << "Options:\n"
                       << "  -o, --option <option> <value>   Temporarily override settings in preferences file\n"
-                      << "  --render <seconds> <file.wav>   Render the project offline, with no audio device, then quit\n"
-                      << "  --render-stems <seconds> <dir>  Same, as mix.wav plus one wav per sound source, each alone\n"
+                      << "  --render <length> <file.wav>    Render the project offline, with no audio device, then quit.\n"
+                      << "                                  length is seconds (30) or bars at the project's tempo (16bars)\n"
+                      << "  --render-stems <length> <dir>   Same, as mix.wav plus one wav per sound source, each alone\n"
                       << "  -h, --help                      Print help\n"
                       << "  -v, --version                   Print version\n"
                       << std::flush;
