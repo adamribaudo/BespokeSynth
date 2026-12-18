@@ -58,6 +58,24 @@ Sign up here to receive an email whenever I put out a new release: http://bespok
 [See our contributing guidelines](CONTRIBUTING.md)
 
 
+### Rendering offline
+
+Bespoke can render a project to a wav file without an audio device, faster than real time, and split it
+into stems: one file per sound source (each synth, sampler or instrument plugin alone, through everything
+it feeds).
+
+```
+BespokeSynth --render <length> <file.wav> [--solo <module>] project.bsk
+BespokeSynth --list-sources <file.txt> project.bsk
+BespokeSynth --render-stems <length> <folder> project.bsk
+```
+
+`<length>` is seconds (`30`) or bars at the project's tempo (`16bars`). Files are 32-bit float. A render
+exits with 0 when done, 2 when the result is silent, 3 when `--solo` names no sound source and 4 when the
+project didn't load. On Windows, `scripts\windows\render-stems.cmd <project.bsk> <length>` writes the mix
+and every stem, each rendered in its own Bespoke, several at once, plus `stems.txt` naming each file's
+chain. Sound from audio inputs, and anything that waits for a click, renders silent.
+
 ### Building
 
 Building Bespoke from source is easy and fun! The basic cmake prescription gives you a completed

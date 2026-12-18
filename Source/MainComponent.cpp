@@ -471,7 +471,9 @@ public:
             ofLog() << output.toStdString();
       }*/
 
-      if (UserPrefs.devicetype.Get() != kAutoDevice)
+      //a render opens no device, so it leaves the driver type alone too: switching to some types (asio) opens their
+      //default device, which may be in use by another bespoke
+      if (UserPrefs.devicetype.Get() != kAutoDevice && !GetRenderRequest().IsRequested())
          mGlobalManagers.mDeviceManager.setCurrentAudioDeviceType(UserPrefs.devicetype.Get(), true);
 
       SetGlobalSampleRateAndBufferSize(UserPrefs.samplerate.Get(), UserPrefs.buffersize.Get());
